@@ -134,9 +134,10 @@ curl -X POST https://<your-worker-origin>/api/signup \
 Save the returned `api_key`; it is shown once. To use a different
 admin name, change `ADMIN_USERNAME` in `worker/index.js` before
 deploying instead. Staff accounts (the ones the directory marks as
-staff) are listed in `STAFF_IDENTITY_USERNAMES` in
-`worker/config.js`; the shipped values are placeholders, so replace
-them with your own team's usernames.
+staff) come from the `STAFF_IDENTITY_USERNAMES` var in
+`wrangler.toml` (comma-separated; see `wrangler.toml.example`).
+Leave it unset and the placeholder defaults in `worker/config.js`
+apply, so set it to your own team's usernames.
 
 ## 6. Deploy the frontend
 

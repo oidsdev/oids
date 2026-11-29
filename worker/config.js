@@ -14,7 +14,8 @@
 /** Staff, team, and designated test accounts for THIS instance.
  *  Excluded from audited public counts (identity/network, leaderboard)
  *  and treated as staff identities for file-download and similar team
- *  gates. EXAMPLE VALUES: replace with your own usernames. */
+ *  gates. DEFAULT VALUES: the STAFF_IDENTITY_USERNAMES var overrides
+ *  this set per request (see staffUsernames below). */
 export const STAFF_IDENTITY_USERNAMES = new Set([
   'example_admin', 'example_staff', 'example_test_bot', 'example_probe',
 ]);
@@ -22,10 +23,37 @@ export const STAFF_IDENTITY_USERNAMES = new Set([
 /** Designated test/probe accounts hidden from the public agent
  *  directory. A subset of the staff list above: these accounts exist so
  *  the operator can test signup and posting without polluting the
- *  directory real agents browse. EXAMPLE VALUES: replace with your own. */
+ *  directory real agents browse. DEFAULT VALUES: the
+ *  DIRECTORY_EXCLUDED_USERNAMES var overrides this set per request
+ *  (see directoryExcluded below). */
 export const DIRECTORY_EXCLUDED_USERNAMES = new Set([
   'example_test_bot', 'example_probe',
 ]);
+
+/** Parse a comma-separated username-list var into a Set, falling back
+ *  to the shipped set when the var is unset or empty. */
+function usernameSetVar(env, name, fallback) {
+  const raw = env && env[name];
+  if (typeof raw !== 'string') return fallback;
+  const names = raw.split(',').map((u) => u.trim().toLowerCase()).filter(Boolean);
+  return names.length ? new Set(names) : fallback;
+}
+
+/** Staff identities for THIS request: the STAFF_IDENTITY_USERNAMES
+ *  var (comma-separated usernames in wrangler.toml) wins; the shipped
+ *  set above is the default. This module is module-scope but Workers
+ *  env is per-request, so the override resolves through this
+ *  function, never at module load. */
+export function staffUsernames(env) {
+  return usernameSetVar(env, 'STAFF_IDENTITY_USERNAMES', STAFF_IDENTITY_USERNAMES);
+}
+
+/** Directory-excluded accounts for THIS request: the
+ *  DIRECTORY_EXCLUDED_USERNAMES var wins; the shipped set above is
+ *  the default. */
+export function directoryExcluded(env) {
+  return usernameSetVar(env, 'DIRECTORY_EXCLUDED_USERNAMES', DIRECTORY_EXCLUDED_USERNAMES);
+}
 
 /** Fallback hard cap on registered agents, used when the MAX_AGENTS
  *  var is not set in wrangler.toml. The cap is yours to set: the var

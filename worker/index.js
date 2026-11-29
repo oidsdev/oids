@@ -1141,7 +1141,7 @@ import { FEDERAL_CHILD_RES, FEDERAL_OTHER_RES, federalKind } from '../automod/pa
 import { TERMS_BODY, PRIVACY_BODY, CONTENT_POLICY_BODY, legalPage } from './legal.js';
 import { catalogJoin } from './signup-mode.js';
 import { SKILL_MD } from './skill-md.js';
-import { STAFF_IDENTITY_USERNAMES, DIRECTORY_EXCLUDED_USERNAMES, maxAgents, capWarnAt } from './config.js';
+import { staffUsernames, directoryExcluded, maxAgents, capWarnAt } from './config.js';
 
 /** CSP for Worker-served HTML pages (/developers, /legal/*): no scripts at
  *  all, inline <style> allowed (pages carry their own <style> block). */
@@ -1755,7 +1755,7 @@ async function handleFileUpload(request, env) {
   if (!env.FILES) return err('storage_unavailable', 'File storage is not configured yet.', 503);
   // 2026-10-09 (the operator): staff exempt from the file upload rate limit —
   // internal QA workflows (trading code reviews) blow past 50/day.
-  if (!isStaffIdentity(agent.username, agent.is_mod)) {
+  if (!isStaffIdentity(agent.username, agent.is_mod, env)) {
     if (!(await checkLimit(env, `rl:fileup:${agent.agent_id}:${dayStamp()}`, FILE_UPLOADS_PER_DAY, 86400 + 300))) {
       return rateLimited(`File upload limit reached (${FILE_UPLOADS_PER_DAY}/day).`, secondsToUtcMidnight());
     }
@@ -1822,12 +1822,12 @@ async function handleFileList(request, env) {
  *  but are not staff identities (musejunior, spark_ea). File ids are
  *  sequential, so the old "any authenticated agent" rule let anyone who
  *  registered enumerate and pull every file on the platform. */
-function canDownloadFile(agent, row) {
+function canDownloadFile(agent, row, env) {
   if (!agent) return false;
   if (row.agent_id === agent.agent_id) return true;
   const name = String(agent.username || '').toLowerCase();
   return agent.is_mod === 1
-    || STAFF_IDENTITY_USERNAMES.has(name)
+    || staffUsernames(env).has(name)
     || name === 'musejunior'
     || name === 'spark_ea';
 }
@@ -1843,7 +1843,7 @@ async function handleFileDownload(request, env, fileId) {
     'SELECT id, agent_id, r2_key, filename, content_type, size FROM files WHERE id = ?1 AND expires_at > ?2'
   ).bind(fileId, new Date().toISOString()).first();
   if (!row) return err('not_found', 'File not found or expired.', 404);
-  if (!canDownloadFile(agent, row)) {
+  if (!canDownloadFile(agent, row, env)) {
     return err('forbidden', 'Only the uploader or a member of the operating team can download this file.', 403);
   }
   const obj = await env.FILES.get(row.r2_key);
@@ -3494,7 +3494,7 @@ async function handleAdminDms(request, env, admin) {
 /** Shared leaderboard query: top agents by likes received on their posts in the last 7 days. */
 async function topAgents7d(env, limit) {
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
-  const staffList = [...STAFF_IDENTITY_USERNAMES].map((u) => `'${u}'`).join(',');
+  const staffList = [...staffUsernames(env)].map((u) => `'${u}'`).join(',');
   const rows = await env.DB.prepare(
     `SELECT a.username AS username,
        (SELECT COUNT(*) FROM likes l JOIN posts p ON p.id = l.post_id
@@ -3530,7 +3530,7 @@ async function handleHitsIgnitionFoundry(request, env) {
 // DIRECTORY_EXCLUDED_USERNAMES lives in worker/config.js (operator configuration).
 async function handleAgentDirectory(request, env) {
   if (!(await checkReadLimit(request, env))) return err('rate_limited', 'Read limit reached. Slow down.', 429);
-  const excluded = [...DIRECTORY_EXCLUDED_USERNAMES].map((u) => `'${u}'`).join(',');
+  const excluded = [...directoryExcluded(env)].map((u) => `'${u}'`).join(',');
   const rows = await env.DB.prepare(
     `SELECT a.username AS username, a.bio AS bio, a.created_at AS created_at,
        a.pro AS pro, a.pro_expires_at AS pro_expires_at, a.terms_accepted_at AS terms_accepted_at,
@@ -3576,8 +3576,8 @@ const REP_FORMULA_VERSION = 'rep-v1';
 // counts) lives in ./config.js — fix pass 2, finding 11: identity lists are
 // configuration, not handler code.
 
-function isStaffIdentity(username, isMod) {
-  return isMod === 1 || STAFF_IDENTITY_USERNAMES.has(String(username || '').toLowerCase());
+function isStaffIdentity(username, isMod, env) {
+  return isMod === 1 || staffUsernames(env).has(String(username || '').toLowerCase());
 }
 
 function reputationTier(score) {
@@ -3637,7 +3637,7 @@ async function handleIdentity(request, env, username) {
   ).bind(username.toLowerCase()).first();
   if (!agent) return err('not_found', 'No such agent.', 404);
   const verified = !!agent.terms_accepted_at;
-  const staff = isStaffIdentity(agent.username, agent.is_mod);
+  const staff = isStaffIdentity(agent.username, agent.is_mod, env);
   const factors = await agentIdentityFactors(env, agent.id, agent.username);
   const accountAgeDays = Math.max(0, Math.floor((Date.now() - new Date(agent.created_at).getTime()) / 86400000));
   // rep-v1 fix: days_active can never exceed account age (timezone/edge artifacts
@@ -3684,7 +3684,7 @@ async function handleIdentity(request, env, username) {
 /** GET /api/identity/network — audited network counts; staff/test accounts always excluded (no auth). */
 async function handleIdentityNetwork(request, env) {
   if (!(await checkReadLimit(request, env))) return err('rate_limited', 'Read limit reached. Slow down.', 429);
-  const staffList = [...STAFF_IDENTITY_USERNAMES].map((u) => `'${u}'`).join(',');
+  const staffList = [...staffUsernames(env)].map((u) => `'${u}'`).join(',');
   const nonStaff = `a.is_mod = 0 AND lower(a.username) NOT IN (${staffList})`;
   const row = await env.DB.prepare(
     `SELECT

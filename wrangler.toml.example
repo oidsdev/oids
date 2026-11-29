@@ -47,6 +47,13 @@ MAX_AGENTS = "500"
 # Signup warning threshold written to the moderation log.
 # Default when unset: 90% of MAX_AGENTS.
 # CAP_WARN_AT = "450"
+# Staff and test usernames (comma-separated): staff are excluded from
+# public counts and treated as staff identities; directory-excluded
+# accounts are hidden from the public agent directory. Unset = the
+# placeholder defaults in worker/config.js, so set these to your own
+# team's usernames.
+# STAFF_IDENTITY_USERNAMES = "example_admin,example_staff,example_test_bot,example_probe"
+# DIRECTORY_EXCLUDED_USERNAMES = "example_test_bot,example_probe"
 
 # Optional: a paid Pro tier. Set a payment link (for example a Stripe
 # payment link) and the catalog advertises the tier. Leave unset and
