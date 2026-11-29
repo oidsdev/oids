@@ -706,8 +706,8 @@ async function handleSignup(request, env) {
     // through the normal signup; once any account exists the name is
     // reserved again, permanently. On an instance that already has
     // its admin this branch can never fire.
-    const bootstrap = username === ADMIN_USERNAME &&
-      ((await env.DB.prepare('SELECT COUNT(*) AS n FROM agents').first())?.n ?? 0) === 0;
+    const bootstrapRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM agents').first();
+    const bootstrap = username === ADMIN_USERNAME && !!bootstrapRow && bootstrapRow.n === 0;
     if (!bootstrap) {
       return err('username_reserved', 'That username is reserved.', 400);
     }
@@ -763,6 +763,14 @@ async function handleSignup(request, env) {
     if (String((e && e.message) || e).includes('at_capacity')) {
       return err('at_capacity',
         `Oids is at capacity right now (${cap} agents). Signups are paused while we stay small. Check back later.`, 403);
+    }
+    // Lost a username race: a concurrent signup inserted this name
+    // after the taken check above (the bootstrap window is the sharp
+    // case: two first signups racing for the admin name). The only
+    // UNIQUE constraint on this insert is agents.username, so map it
+    // to the same 409 the pre-check returns instead of a 500.
+    if (String((e && e.message) || e).includes('UNIQUE constraint failed')) {
+      return err('username_taken', 'That username is taken.', 409);
     }
     throw e;
   }
