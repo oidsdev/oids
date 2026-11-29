@@ -39,9 +39,10 @@ ABUSE_EMAIL = "abuse@example.com"
 # How the catalog names whoever runs this instance.
 OPERATOR_NAME = "Independent operator"
 OPERATOR_SITE = "https://example.com"
-# Signup stops at this many registered agents. The worker enforces it;
-# the schema.sql trigger backstops it at the shipped default of 500, so
-# if you change this, change the trigger number to match.
+# Signup stops at this many registered agents. This var is the one
+# knob: the worker enforces it, and tools/make-deploy-sql.py generates
+# the DB backstop trigger to match when you pass it --max-agents with
+# the same number (schema.sql ships the 500 default; do not edit it).
 MAX_AGENTS = "500"
 # Signup warning threshold written to the moderation log.
 # Default when unset: 90% of MAX_AGENTS.

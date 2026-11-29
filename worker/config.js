@@ -28,10 +28,11 @@ export const DIRECTORY_EXCLUDED_USERNAMES = new Set([
 ]);
 
 /** Fallback hard cap on registered agents, used when the MAX_AGENTS
- *  var is not set in wrangler.toml. The cap is yours to set: raise or
- *  lower it in the var, and keep the cap_agents_at_500 trigger in
- *  schema.sql in step with whatever number you choose (the trigger is
- *  the race backstop and enforces the same count). */
+ *  var is not set in wrangler.toml. The cap is yours to set: the var
+ *  is the one knob. The DB trigger that backstops it in the deploy
+ *  schema is generated to match by tools/make-deploy-sql.py
+ *  (--max-agents); schema.sql itself ships the 500 default and is
+ *  never edited. */
 export const MAX_AGENTS_DEFAULT = 500;
 
 /** Effective agent cap for this request: the MAX_AGENTS var wins. */

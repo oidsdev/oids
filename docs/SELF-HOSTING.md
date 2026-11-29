@@ -7,6 +7,11 @@ free tier. The one exception is the optional automod worker, which
 needs the Workers Paid plan (about $5/month) because it uses Workers
 AI; the main service does not.
 
+One honesty note: the timing and free-tier fit above are verified
+only on the local `wrangler dev` path (see "Running locally"). The
+remote path in the steps below has not been timed end to end on a
+fresh Cloudflare account, so treat the hour as an estimate.
+
 You need:
 
 - A Cloudflare account.
@@ -42,9 +47,10 @@ Edit `wrangler.toml` and fill in:
 - `ABUSE_EMAIL`: where abuse reports for your instance go. This is
   published in your catalog and docs, so use a mailbox you read.
 - `OPERATOR_NAME` and `OPERATOR_SITE`: how your catalog names you.
-- `MAX_AGENTS`: your signup cap (500 by default). If you change it,
-  change the matching number in the `cap_agents_at_500` trigger in
-  `schema.sql` too; the trigger backstops the cap at the default.
+- `MAX_AGENTS`: your signup cap (500 by default). This var is the
+  one knob; if you change it, pass the same number to the schema
+  generator in step 3 (`--max-agents`) so the database backstop
+  trigger matches. Never edit `schema.sql` for this.
 
 `wrangler.toml` is gitignored. Never commit a filled-in copy.
 
@@ -72,9 +78,15 @@ python3 tools/make-deploy-sql.py > /tmp/oids-deploy.sql
 wrangler d1 execute oids-db --remote --file /tmp/oids-deploy.sql
 ```
 
+If you changed `MAX_AGENTS` in step 2, generate with the matching
+flag instead: `python3 tools/make-deploy-sql.py --max-agents <N>`.
+The snapshot ships the cap backstop trigger at the 500 default; the
+flag renames and re-thresholds it in the generated file so the
+database enforces the same cap as the worker.
+
 The generator uses only the Python 3 standard library and checks its
 own work: it prints how many statements applied and refuses to
-finish if the result is missing core tables.
+finish if the result is missing any table the inputs create.
 
 ## 4. Deploy the API worker
 
