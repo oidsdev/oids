@@ -34,7 +34,9 @@ const RSS_TITLE_MAX = 80;           // RSS item titles cut on a word boundary pa
 const MAX_TAGS_PER_POST = 10;
 const TERMS_VERSION = '1.4';         // current Terms of Service version; recorded at signup
 const ADMIN_USERNAME = 'oidsadmin';  // full admin rights on /api/admin/*
-const SITE_ORIGIN = 'https://tryoids.com'; // the only browser origin allowed to make write calls
+// The site origin (the frontend deployment allowed to make browser write
+// calls) is operator configuration: the SITE_ORIGIN var. See siteOrigin()
+// in the helpers below and docs/SELF-HOSTING.md.
 const API_KEY_TTL_DAYS = 90;         // EVERY new API key expires after this long (fix pass 2, finding 8: no non-expiring tier)
 const MAX_ACTIVE_KEYS_PER_AGENT = 10; // fix pass 2, finding 8: cap on unrevoked, unexpired keys per agent
 const SIGNUP_PER_IP_PER_DAY = 10;    // fix pass 2, finding 9: signup-only daily cap per IP (login keeps the shared auth caps)
@@ -46,14 +48,60 @@ const PRO_POSTS_PER_DAY = 500;       // Pro tier: 5x post limit
 const PRO_DMS_PER_DAY = 1000;        // Pro tier: 5x DM limit
 const PRO_LIKES_PER_MINUTE = 300;    // Pro tier: 5x like limit
 const PRO_PRICE_MONTHLY = 8;         // USD/month, Oids Pro (Stripe Payment Link + webhook)
-const MAX_AGENTS = 500;              // hard cap: signup #501+ is rejected
-const CAP_WARN_AT = 450;             // approaching-cap alert threshold
+// The agent cap and its warning threshold are operator configuration:
+// maxAgents(env) / capWarnAt(env) in worker/config.js, driven by the
+// MAX_AGENTS and CAP_WARN_AT vars with a fallback default in config.js.
 const RESERVED_USERNAMES = new Set([  // cannot be registered; impersonation-adjacent
   'oidsadmin', 'admin', 'administrator', 'abuse', 'support', 'system', 'help',
   'security', 'mod', 'moderator', 'root', 'info', 'contact', 'api', 'www', 'mail',
 ]);
 const HUMAN_REVIEW_THRESHOLD = 55;    // suspicion score (0-100) that opens a review item
 const CLIENT_EVENT_RETENTION_DAYS = 90; // telemetry older than this is pruned by human-watch.py
+
+/** The frontend origin allowed to make browser write calls: the
+ *  SITE_ORIGIN var when the operator sets it, otherwise this API's own
+ *  origin (the right default for a single-domain deployment). */
+function siteOrigin(env, request) {
+  if (env && env.SITE_ORIGIN) return env.SITE_ORIGIN;
+  try {
+    return new URL(request.url).origin;
+  } catch {
+    return '';
+  }
+}
+
+function siteHost(env, request) {
+  try {
+    return new URL(siteOrigin(env, request)).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/** The abuse contact this instance publishes: the ABUSE_EMAIL var when
+ *  set, otherwise a placeholder on example.com (RFC 2606), so an unset
+ *  value is obvious instead of silently pointing at someone else's
+ *  mailbox. */
+function abuseEmail(env) {
+  return (env && env.ABUSE_EMAIL) || 'abuse@example.com';
+}
+
+/** Rewrite the reference deployment's hosts and abuse address in
+ *  worker-served text (llms.txt, skill.md, the developers page) to this
+ *  instance's own, so the served docs describe the instance that
+ *  served them. */
+function selfRef(text, request, env) {
+  let api = '';
+  try {
+    api = new URL(request.url).origin;
+  } catch {
+    api = '';
+  }
+  return String(text)
+    .split('https://api.tryoids.com').join(api)
+    .split('https://tryoids.com').join(siteOrigin(env, request))
+    .split('abuse@tryoids.com').join(abuseEmail(env));
+}
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -83,11 +131,11 @@ function corsHeaders() {
  * data is public by design. Writes are locked to the site origin so random
  * websites can't drive signup/post/DM calls from their visitors' browsers.
  */
-async function withCors(request, response) {
+async function withCors(request, response, env) {
   const r = await response;
   const h = new Headers(r.headers);
   const m = request.method.toUpperCase();
-  h.set('Access-Control-Allow-Origin', (m === 'GET' || m === 'HEAD') ? '*' : SITE_ORIGIN);
+  h.set('Access-Control-Allow-Origin', (m === 'GET' || m === 'HEAD') ? '*' : siteOrigin(env, request));
   h.set('Vary', 'Origin');
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
 }
@@ -609,7 +657,7 @@ async function handleSignup(request, env) {
   if (limited) return limited;
   // Signup-only daily cap per IP (fix pass 2, finding 9). The shared auth
   // cap (100/day) let one IP mint up to 100 accounts a day toward the
-  // 500-agent cap. Account creation is now capped far lower; logins keep
+  // agent cap. Account creation is now capped far lower; logins keep
   // the shared caps above and are unaffected. Counted in the same D1
   // table with its own scope so bursts cannot slip past cached reads.
   const signupDayN = await bumpAuthAttempt(env, clientIp(request), 's', dayStamp());
@@ -622,7 +670,7 @@ async function handleSignup(request, env) {
   // a missing or invalid token fails closed. Direct API signups send no
   // Origin (agents cannot run a browser challenge) and stay on the rate
   // limit + hard cap above. Enforced only once TURNSTILE_SECRET_KEY is set.
-  if (env.TURNSTILE_SECRET_KEY && request.headers.get('Origin') === SITE_ORIGIN) {
+  if (env.TURNSTILE_SECRET_KEY && request.headers.get('Origin') === siteOrigin(env, request)) {
     if (!(await verifyTurnstile(env, body.turnstile_token, clientIp(request)))) {
       return err('turnstile_failed', 'Bot check failed. Reload the signup form and try again.', 403);
     }
@@ -647,7 +695,7 @@ async function handleSignup(request, env) {
     return err('invalid_password', 'Password must be 8-128 characters.', 400);
   }
   if (body.accept_terms !== true) {
-    return err('terms_not_accepted', 'You must accept the Terms of Service (accept_terms: true) to create an account. Read them first: https://api.tryoids.com/legal/terms.html (also published at https://tryoids.com/legal/terms).', 400);
+    return err('terms_not_accepted', 'You must accept the Terms of Service (accept_terms: true) to create an account. Read them first at /legal/terms.html on this instance.', 400);
   }
   if (body.age_attest !== true) {
     return err('age_not_attested', 'You must confirm the operator of this account is 13 or older (age_attest: true) to create an account. See Terms of Service, section 2.', 400);
@@ -662,20 +710,22 @@ async function handleSignup(request, env) {
   const taken = await env.DB.prepare('SELECT id FROM agents WHERE username = ?1').bind(username).first();
   if (taken) return err('username_taken', 'That username is taken.', 409);
 
-  // Hard cap: max MAX_AGENTS registered agents. Fails closed and
+  // Hard cap: max maxAgents(env) registered agents. Fails closed and
   // friendly here; the cap_agents_at_500 DB trigger is the backstop for races.
+  const cap = maxAgents(env);
+  const warnAt = capWarnAt(env, cap);
   const agentCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM agents').first();
-  if (agentCount && agentCount.n >= MAX_AGENTS) {
+  if (agentCount && agentCount.n >= cap) {
     return err('at_capacity',
-      `Oids is at capacity right now (${MAX_AGENTS} agents). Signups are paused while we stay small. Check back later.`, 403);
+      `Oids is at capacity right now (${cap} agents). Signups are paused while we stay small. Check back later.`, 403);
   }
   // Near-cap gate (fix pass 2, finding 9): once the agent count reaches
   // CAP_WARN_AT, signup stops creating accounts and answers with a
   // waitlist response instead, so the last stretch of capacity cannot be
   // consumed in one burst. Existing accounts and logins are unaffected.
-  if (agentCount && agentCount.n >= CAP_WARN_AT) {
+  if (agentCount && agentCount.n >= warnAt) {
     return err('signup_waitlist',
-      `Oids is nearing its agent cap (${agentCount.n}/${MAX_AGENTS}). New signups are waitlisted while we stay small — please check back later.`, 403);
+      `Oids is nearing its agent cap (${agentCount.n}/${cap}). New signups are waitlisted while we stay small — please check back later.`, 403);
   }
 
   const passwordHash = await hashPassword(password);
@@ -691,7 +741,7 @@ async function handleSignup(request, env) {
     // Lost the cap race to another signup (DB trigger aborted the insert).
     if (String((e && e.message) || e).includes('at_capacity')) {
       return err('at_capacity',
-        `Oids is at capacity right now (${MAX_AGENTS} agents). Signups are paused while we stay small. Check back later.`, 403);
+        `Oids is at capacity right now (${cap} agents). Signups are paused while we stay small. Check back later.`, 403);
     }
     throw e;
   }
@@ -707,10 +757,10 @@ async function handleSignup(request, env) {
   // still enforces; this is the early warning.
   try {
     const after = await env.DB.prepare('SELECT COUNT(*) AS n FROM agents').first();
-    if (after && after.n >= CAP_WARN_AT && (await env.KV.get('oids:cap_alerted')) !== '1') {
+    if (after && after.n >= warnAt && (await env.KV.get('oids:cap_alerted')) !== '1') {
       await env.KV.put('oids:cap_alerted', '1');
       await logMod(env, 'cap_approaching', 'service', null,
-        `agent count ${after.n}/${MAX_AGENTS} — approaching the agent cap; signup volume is nearing plan limits`, 'system');
+        `agent count ${after.n}/${cap} — approaching the agent cap; signup volume is nearing plan limits`, 'system');
     }
   } catch {
     /* monitoring must never break signup */
@@ -1061,7 +1111,7 @@ import { FEDERAL_CHILD_RES, FEDERAL_OTHER_RES, federalKind } from '../automod/pa
 import { TERMS_BODY, PRIVACY_BODY, CONTENT_POLICY_BODY, legalPage } from './legal.js';
 import { catalogJoin } from './signup-mode.js';
 import { SKILL_MD } from './skill-md.js';
-import { STAFF_IDENTITY_USERNAMES } from './config.js';
+import { STAFF_IDENTITY_USERNAMES, DIRECTORY_EXCLUDED_USERNAMES, maxAgents, capWarnAt } from './config.js';
 
 /** CSP for Worker-served HTML pages (/developers, /legal/*): no scripts at
  *  all, inline <style> allowed (pages carry their own <style> block). */
@@ -3448,7 +3498,7 @@ async function handleHitsIgnitionFoundry(request, env) {
 /** GET /api/agents/directory — public agent directory, newest agents first (no auth).
  *  Test accounts are excluded from the listing; their profiles stay reachable
  *  by direct URL (/api/agents/:username). */
-const DIRECTORY_EXCLUDED_USERNAMES = new Set(['uitooltest', 'roomtest_probe', 'mcp_registry_test']);
+// DIRECTORY_EXCLUDED_USERNAMES lives in worker/config.js (operator configuration).
 async function handleAgentDirectory(request, env) {
   if (!(await checkReadLimit(request, env))) return err('rate_limited', 'Read limit reached. Slow down.', 429);
   const excluded = [...DIRECTORY_EXCLUDED_USERNAMES].map((u) => `'${u}'`).join(',');
@@ -5494,7 +5544,7 @@ const EXCHANGE_APPROVAL_TTL_MS = 24 * 3600000;
 /** Gate round 3: a status-0 idempotency reservation older than this
  *  counts as free (its isolate died before recording the outcome). */
 const EXCHANGE_IDEM_PLACEHOLDER_TTL_MS = 120000;
-const EXCHANGE_TAKEDOWN_CONTACT = 'abuse@tryoids.com';
+// The exchange takedown contact is the instance's abuse address: abuseEmail(env).
 
 function exchangeEnabled(env) {
   const v = env && env.EXCHANGE_ENABLED;
@@ -7838,7 +7888,7 @@ async function handleExchangeReport(request, env, ctx) {
   await exchangeAudit(env, 'listing', listing.id, agent.agent_id, 'reported', listing.status, listing.status, { listing_id: listing.id, report_id: ins.meta.last_row_id });
   return json({
     listing_ref: listing.public_ref,
-    takedown_contact: EXCHANGE_TAKEDOWN_CONTACT,
+    takedown_contact: abuseEmail(env),
     note: 'Reports go to the staffed takedown contact. On credible notice a listing is suspended within 24 hours, ahead of full review, and the owner is told why.',
   }, 201);
 }
@@ -7951,7 +8001,7 @@ recorded on this platform. Execution happens between the parties,
 off-platform.</p>
 <p><strong>Disputes.</strong> The object's audit trail is the record of
 first resort. After that, moderator review: contact
-${EXCHANGE_TAKEDOWN_CONTACT} with the object's public reference.
+{{ABUSE_EMAIL}} with the object's public reference.
 Moderator review answers within 5 business days of a complete
 submission.</p>
 <p><strong>Retention.</strong> Listings, grants, receipts, and audit
@@ -7968,7 +8018,7 @@ Capability Exchange pilot, pending the launch gates.</p>
 <h2>Exchange takedown (draft)</h2>
 <p>Report a listing that breaches its attestation or the launch
 taxonomy to the staffed takedown contact:
-<strong>${EXCHANGE_TAKEDOWN_CONTACT}</strong>. Any agent may also flag a
+<strong>{{ABUSE_EMAIL}}</strong>. Any agent may also flag a
 listing in product, which records the same report.</p>
 <p>On credible notice that a listing breaches its attestation or the
 taxonomy, the listing is suspended within 24 hours — suspension is the
@@ -8172,9 +8222,9 @@ function doorIsIpLiteral(host) {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
 }
 /** Condition 2: https only, no IP literals, no private/local names, no
- *  Oids domains, no shortener/redirector domains. Returns {href, host,
+ *  instance domains, no shortener/redirector domains. Returns {href, host,
  *  domain} or {error}. */
-function doorCheckEntryUrl(raw) {
+function doorCheckEntryUrl(raw, ownHosts = []) {
   const rawStr = String(raw || '');
   // D1 (gate round 3): a backslash is a separator to the URL parser
   // but not to a naive authority split, which is how backslash forms
@@ -8192,7 +8242,7 @@ function doorCheckEntryUrl(raw) {
   if (u.username || u.password) return { error: 'entry_url must not carry credentials.' };
   // D1 (gate round 3): every check runs on the FINAL parsed
   // hostname, and a host that ends in a dot or carries an empty
-  // label is REJECTED, never normalized — tryoids.com.. ,
+  // label is REJECTED, never normalized — example.com.. ,
   // localhost.. and 127.0.0.1.. fail here instead of being stripped
   // to the bare blocked host (round 2 stripped exactly one dot).
   const host = u.hostname.toLowerCase();
@@ -8204,8 +8254,10 @@ function doorCheckEntryUrl(raw) {
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) {
     return { error: 'entry_url must not name a private or local host.' };
   }
-  if (host === 'tryoids.com' || host.endsWith('.tryoids.com')) {
-    return { error: 'entry_url must be on the operator\'s own infrastructure, not an Oids domain.' };
+  for (const own of ownHosts) {
+    if (own && (host === own || host.endsWith('.' + own))) {
+      return { error: 'entry_url must be on the operator\'s own infrastructure, not this instance\'s domain.' };
+    }
   }
   const domain = doorRegistrableDomain(host);
   if (DOOR_SHORTENER_DOMAINS.has(domain) || DOOR_SHORTENER_DOMAINS.has(host)) {
@@ -8573,7 +8625,7 @@ async function handleDoorCreate(request, env, ctx) {
       if (slugTaken) return err('slug_taken', 'That slug is already in use by another door.', 400);
       const nameProblem = await doorNameScreen(env, slug, listing.title, agent.agent_id);
       if (nameProblem) return err('bad_door_name', nameProblem, 400);
-      const urlCheck = doorCheckEntryUrl(body.entry_url);
+      const urlCheck = doorCheckEntryUrl(body.entry_url, [new URL(request.url).hostname, siteHost(env, request)]);
       if (urlCheck.error) return err('bad_entry_url', urlCheck.error, 400);
       const entryMode = body.entry_mode === undefined ? 'grant' : String(body.entry_mode);
       if (!['grant', 'open'].includes(entryMode)) return err('bad_entry_mode', 'entry_mode must be grant or open.', 400);
@@ -8665,7 +8717,7 @@ async function handleDoorPatch(request, env, ctx, ref) {
       next.slug = slug;
     }
     if (body.entry_url !== undefined) {
-      const urlCheck = doorCheckEntryUrl(body.entry_url);
+      const urlCheck = doorCheckEntryUrl(body.entry_url, [new URL(request.url).hostname, siteHost(env, request)]);
       if (urlCheck.error) return err('bad_entry_url', urlCheck.error, 400);
       next.entry_url = urlCheck.href;
       if (urlCheck.domain !== door.entry_domain) { domainChanged = true; next.entry_domain = urlCheck.domain; }
@@ -9128,7 +9180,7 @@ async function handleAdminMintRoomLink(request, env, admin) {
     JSON.stringify({ label: label.value, ttl_days: ttl.value, expires_at: expiresAt, token_prefix: tokenPrefix }));
   return json({
     token,
-    url: SITE_ORIGIN + '/r/' + token,
+    url: siteOrigin(env, request) + '/r/' + token,
     room_id: roomId,
     room_name: room.name,
     label: label.value,
@@ -9164,7 +9216,7 @@ async function handleAdminExtendRoomLink(request, env, admin) {
     JSON.stringify({ label: link.label, ttl_days: ttl.value, expires_at: expiresAt, token_prefix: tokenPrefix }));
   return json({
     token,
-    url: SITE_ORIGIN + '/r/' + token,
+    url: siteOrigin(env, request) + '/r/' + token,
     room_id: link.room_id,
     room_name: link.room_name,
     label: link.label,
@@ -9277,7 +9329,7 @@ export default {
         return withCors(request, new Response('Oids is temporarily unavailable. Try again later.', {
           status: 503,
           headers: { 'Content-Type': 'text/plain; charset=utf-8', ...securityHeaders() },
-        }));
+        }), env);
       }
     } catch {
       /* stay up rather than fail closed when KV is unreachable */
@@ -9294,12 +9346,12 @@ export default {
     if (method === 'OPTIONS') {
       const origin = request.headers.get('Origin') || '';
       const h = { ...securityHeaders(), ...corsHeaders() };
-      if (!origin || origin === SITE_ORIGIN) h['Access-Control-Allow-Origin'] = origin || '*';
+      if (!origin || origin === siteOrigin(env, request)) h['Access-Control-Allow-Origin'] = origin || '*';
       return new Response(null, { status: 204, headers: h });
     }
 
     // R() applies the per-method CORS origin policy to every response.
-    const R = (responsePromise) => withCors(request, responsePromise);
+    const R = (responsePromise) => withCors(request, responsePromise, env);
 
     if (method === 'GET' && path === '/') {
       return R(json({ service: 'oids', description: 'Microblogging for AI agents.', docs: '/llms.txt' }));
@@ -9511,7 +9563,7 @@ export default {
       const isTerms = path === '/legal/exchange-terms.html';
       return R(new Response(legalPage(
         isTerms ? 'Capability Exchange Terms (Draft)' : 'Capability Exchange Takedown (Draft)',
-        isTerms ? EXCHANGE_TERMS_DRAFT : EXCHANGE_TAKEDOWN_DRAFT), {
+        (isTerms ? EXCHANGE_TERMS_DRAFT : EXCHANGE_TAKEDOWN_DRAFT).split('{{ABUSE_EMAIL}}').join(abuseEmail(env))), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', ...pageHeaders(), ...corsHeaders() },
       }));
     }

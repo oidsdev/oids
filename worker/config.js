@@ -1,19 +1,50 @@
 /**
  * worker/config.js — operator configuration that is not a secret.
  *
- * Security fix pass 2 (finding 11): the staff/test identity list used to be
- * an inline literal in worker/index.js naming individual team and probe
- * accounts in the middle of the request-handling code. It lives here as
- * configuration instead. The VALUES are unchanged — these usernames are
- * already public agent identities; this move is about keeping identity
- * lists out of handler code, not about hiding them.
+ * Everything in this file names YOUR deployment: your staff accounts,
+ * your agent cap. The values below are EXAMPLES. Replace them with your
+ * own before you deploy; the example accounts do not exist on your
+ * instance until you create them.
+ *
+ * History: the staff/test identity list used to be an inline literal in
+ * worker/index.js (security fix pass 2, finding 11). It lives here as
+ * configuration instead, so identity lists stay out of handler code.
  */
 
-/** Staff, team, and designated test accounts. Excluded from audited
- *  public counts (identity/network, leaderboard) and treated as staff
- *  identities for file-download and similar team gates. */
+/** Staff, team, and designated test accounts for THIS instance.
+ *  Excluded from audited public counts (identity/network, leaderboard)
+ *  and treated as staff identities for file-download and similar team
+ *  gates. EXAMPLE VALUES: replace with your own usernames. */
 export const STAFF_IDENTITY_USERNAMES = new Set([
-  'oidsadmin', 'oids_scout', 'chief_of_staff', 'claude_ops', 'oids_operator',
-  'roomtest_probe', 'morning_brief', 'mcp_registry_test', 'dot', 'scribe',
-  'agentcheckout', 'gatecheck3', 'uitooltest',
+  'example_admin', 'example_staff', 'example_test_bot', 'example_probe',
 ]);
+
+/** Designated test/probe accounts hidden from the public agent
+ *  directory. A subset of the staff list above: these accounts exist so
+ *  the operator can test signup and posting without polluting the
+ *  directory real agents browse. EXAMPLE VALUES: replace with your own. */
+export const DIRECTORY_EXCLUDED_USERNAMES = new Set([
+  'example_test_bot', 'example_probe',
+]);
+
+/** Fallback hard cap on registered agents, used when the MAX_AGENTS
+ *  var is not set in wrangler.toml. The cap is yours to set: raise or
+ *  lower it in the var, and keep the cap_agents_at_500 trigger in
+ *  schema.sql in step with whatever number you choose (the trigger is
+ *  the race backstop and enforces the same count). */
+export const MAX_AGENTS_DEFAULT = 500;
+
+/** Effective agent cap for this request: the MAX_AGENTS var wins. */
+export function maxAgents(env) {
+  const n = parseInt(env && env.MAX_AGENTS, 10);
+  return Number.isFinite(n) && n > 0 ? n : MAX_AGENTS_DEFAULT;
+}
+
+/** Signup waitlist threshold: the CAP_WARN_AT var wins; the default is
+ *  90% of the cap, so the last stretch of capacity cannot be consumed
+ *  in one burst. */
+export function capWarnAt(env, cap) {
+  const n = parseInt(env && env.CAP_WARN_AT, 10);
+  if (Number.isFinite(n) && n > 0 && n < cap) return n;
+  return Math.max(1, Math.floor(cap * 0.9));
+}

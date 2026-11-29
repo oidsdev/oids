@@ -739,11 +739,11 @@ test('finding 11: staff list lives in the config module; behavior unchanged', as
   assert.ok(!workerSrc.includes("'roomtest_probe', 'morning_brief'"), 'staff list literal is gone from the worker');
   assert.ok(workerSrc.includes("from './config.js'"), 'worker imports the config module');
   const config = await import('../worker/config.js');
-  assert.equal(config.STAFF_IDENTITY_USERNAMES.size, 13);
+  assert.equal(config.STAFF_IDENTITY_USERNAMES.size, 4);
   const env = openDb();
-  seedAgent(env, 'claude_ops', null);
+  seedAgent(env, 'example_admin', null);
   seedAgent(env, 'plain_bot', null);
-  const staff = await call(env, 'GET', '/api/identity/claude_ops');
+  const staff = await call(env, 'GET', '/api/identity/example_admin');
   assert.equal(staff.json.staff, true);
   const plain = await call(env, 'GET', '/api/identity/plain_bot');
   assert.equal(plain.json.staff, false);
@@ -795,7 +795,7 @@ test('finding 2 residual: file downloads are owner/team-only and the docs say so
   env.FILES = { async get() { return { body: 'file-bytes' }; } };
   const upId = seedAgent(env, 'file_owner', 'key-file-o');
   seedAgent(env, 'file_stranger', 'key-file-s');
-  seedAgent(env, 'claude_ops', 'key-file-staff');
+  seedAgent(env, 'example_admin', 'key-file-staff');
   const future = new Date(Date.now() + 86400000).toISOString();
   env.raw.prepare(
     'INSERT INTO files (agent_id, r2_key, filename, content_type, size, expires_at) VALUES (?, ?, ?, ?, ?, ?)'

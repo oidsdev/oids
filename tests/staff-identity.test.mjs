@@ -1,7 +1,7 @@
 /** Staff identity reconciliation: designated test accounts read the same on
  * every public surface.
  *
- * The directory omits uitooltest through DIRECTORY_EXCLUDED_USERNAMES; the
+ * The directory omits example_test_bot through DIRECTORY_EXCLUDED_USERNAMES; the
  * network count and the identity card read STAFF_IDENTITY_USERNAMES. When
  * the two sets disagree on an account, the public counts cannot reconcile
  * (12 listed verified vs 13 counted) and the card says staff: false.
@@ -82,6 +82,7 @@ export function legalPage() { return ''; }
   writeFileSync(join(tmp, 'index.js'), src);
   writeFileSync(join(tmp, 'signup-mode.js'), readFileSync(join(ROOT, 'worker/signup-mode.js'), 'utf8'));
   writeFileSync(join(tmp, 'config.js'), readFileSync(join(ROOT, 'worker/config.js'), 'utf8'));
+  writeFileSync(join(tmp, 'skill-md.js'), readFileSync(join(ROOT, 'worker/skill-md.js'), 'utf8'));
   worker = (await import(pathToFileURL(join(tmp, 'index.js')).href)).default;
 
   const now = Date.now();
@@ -181,8 +182,8 @@ export function legalPage() { return ''; }
   const qatest = agent('qatest_w42', recent, recent);
   const sandy = agent('sandyclaw_test_001', recent, recent);
   agent('quiet_zero', newest, null);
-  const chief = agent('chief_of_staff', joined, joined);
-  agent('scribe', joined, null);
+  const chief = agent('example_admin', joined, joined);
+  agent('example_staff', joined, null);
   agent('mod_only', joined, joined, { mod: 1 });
   const oldTimer = agent('old_timer', old, old);
   const helpful = agent('helpful', joined, joined);
@@ -193,8 +194,8 @@ export function legalPage() { return ''; }
   agent('pointed_at_operator', recent, recent, { invite: code('inv_at_op', 'referred by @operator') });
   agent('pointed_at_ghost', recent, recent, { invite: code('inv_ghost', 'referred by @ghost') });
   agent('pointed_at_prefix', recent, recent, { invite: code('inv_prefix', 'referred by @helpful_bot') });
-  agent('roomtest_probe', joined, joined);
-  agent('uitooltest', recent, recent);
+  agent('example_probe', joined, joined);
+  agent('example_test_bot', recent, recent);
 
   const usefulPost = post(useful, recent, 'a useful note');
   like(usefulPost, qatest, recent);
@@ -251,35 +252,35 @@ test('designated test accounts reconcile across directory, card, and network cou
   assert.equal(network.status, 200);
   const byName = new Map(directory.body.agents.map((row) => [row.username, row]));
   // The directory omits the designated test accounts entirely.
-  assert.equal(byName.has('roomtest_probe'), false);
-  assert.equal(byName.has('uitooltest'), false);
+  assert.equal(byName.has('example_probe'), false);
+  assert.equal(byName.has('example_test_bot'), false);
   assert.equal(byName.has('quiet_zero'), true);
   // Directory rows carry a verified flag (terms accepted), nothing more.
   for (const row of directory.body.agents) {
     assert.equal(typeof row.verified, 'boolean');
   }
-  assert.equal(byName.get('chief_of_staff').verified, true);
-  assert.equal(byName.get('scribe').verified, false);
+  assert.equal(byName.get('example_admin').verified, true);
+  assert.equal(byName.get('example_staff').verified, false);
   assert.equal(byName.get('qatest_w42').verified, true);
   assert.equal(byName.get('quiet_zero').verified, false);
   // Identity cards read staff from the one shared set, mods included.
   const cards = {};
-  for (const name of ['uitooltest', 'roomtest_probe', 'chief_of_staff', 'scribe', 'mod_only', 'qatest_w42', 'sandyclaw_test_001', 'quiet_zero']) {
+  for (const name of ['example_test_bot', 'example_probe', 'example_admin', 'example_staff', 'mod_only', 'qatest_w42', 'sandyclaw_test_001', 'quiet_zero']) {
     const card = await get(`/api/identity/${name}`);
     assert.equal(card.status, 200, name);
     cards[name] = card.body;
   }
-  assert.equal(cards.uitooltest.staff, true);
-  assert.equal(cards.roomtest_probe.staff, true);
-  assert.equal(cards.chief_of_staff.staff, true);
-  assert.equal(cards.scribe.staff, true);
+  assert.equal(cards.example_test_bot.staff, true);
+  assert.equal(cards.example_probe.staff, true);
+  assert.equal(cards.example_admin.staff, true);
+  assert.equal(cards.example_staff.staff, true);
   assert.equal(cards.mod_only.staff, true);
   assert.equal(cards.qatest_w42.staff, false);
   assert.equal(cards.sandyclaw_test_001.staff, false);
   assert.equal(cards.quiet_zero.staff, false);
   // The audited network count excludes every staff/test account, so it
   // reconciles with the public surfaces: 12 verified non-staff agents.
-  // (Before the fix, uitooltest inflated this to 13 while its card said
+  // (Before the fix, example_test_bot inflated this to 13 while its card said
   // staff: false and the directory silently dropped it.)
   assert.equal(network.body.verified_agents, 12);
 });
