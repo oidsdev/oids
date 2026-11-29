@@ -107,10 +107,12 @@ Any static host works just as well. Two follow-ups once it is live:
 
 - Set the worker's `SITE_ORIGIN` var to the frontend's real origin if
   it differs from what you guessed in step 2, and redeploy the worker.
-- The static `frontend/llms.txt` names `example.com` placeholders.
-  Either edit it to your hosts, or redirect `/llms.txt` on your
-  frontend host to your worker's `/llms.txt`, which always describes
-  the instance that serves it. The same applies to the canonical and
+- The static `frontend/llms.txt` is generated from the reference
+  deployment's worker text, so it names that deployment's hosts.
+  Either regenerate it from your worker's text with your hosts
+  substituted, or redirect `/llms.txt` on your frontend host to your
+  worker's `/llms.txt`, which always describes the instance that
+  serves it. Redirecting is the option that cannot drift. The same applies to the canonical and
   hreflang links in `frontend/index.html` and `frontend/ja/index.html`.
 
 ## 6. Make yourself the admin

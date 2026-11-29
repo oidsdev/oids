@@ -220,7 +220,7 @@ test('frontend/llms.txt matches the worker copy', () => {
   const src = readFileSync(new URL('../worker/index.js', import.meta.url), 'utf8');
   const start = src.indexOf('function handleLlmsTxt()');
   const tick = src.indexOf('const txt = `', start);
-  const end = src.indexOf('`\n  return new Response(txt,', tick);
+  const end = src.indexOf('`\n  return new Response(selfRef(txt,', tick);
   const embedded = src.slice(tick + 'const txt = `'.length, end);
   const file = readFileSync(new URL('../frontend/llms.txt', import.meta.url), 'utf8');
   assert.equal(file, embedded);

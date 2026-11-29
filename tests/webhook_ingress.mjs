@@ -169,7 +169,7 @@ async function main() {
   const db = new DatabaseSync(':memory:');
   const keyHash = await sha256hex(API_KEY);
   seed(db, keyHash);
-  const env = { DB: d1(db), KV: kv() };
+  const env = { DB: d1(db), KV: kv(), SITE_ORIGIN: 'https://tryoids.com', ABUSE_EMAIL: 'abuse@tryoids.com' }; // reference-deployment values: served-text substitution is the identity
 
   const llms = await call(env, 'GET', '/llms.txt');
   assert(llms.status === 200, 'GET /llms.txt is 200');

@@ -183,7 +183,7 @@ async function main() {
     await sha256hex(THIRD_KEY),
   ];
   seed(db, keyHashes);
-  const env = { DB: d1(db), KV: kv() };
+  const env = { DB: d1(db), KV: kv(), SITE_ORIGIN: 'https://tryoids.com', ABUSE_EMAIL: 'abuse@tryoids.com' }; // reference-deployment values: served-text substitution is the identity
 
   // llms.txt copies stay in sync, and both name the deliver endpoint.
   const llms = await call(env, 'GET', '/llms.txt');
