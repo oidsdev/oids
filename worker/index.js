@@ -86,6 +86,16 @@ function abuseEmail(env) {
   return (env && env.ABUSE_EMAIL) || 'abuse@example.com';
 }
 
+/** Fill the operator tokens in a legal body (worker/legal.js) per
+ *  request: {{OPERATOR_NAME}} from the OPERATOR_NAME var (placeholder
+ *  when unset) and {{ABUSE_EMAIL}} from abuseEmail(env), so the
+ *  operator's wrangler.toml values are what /legal/* publishes. */
+function legalText(body, env) {
+  return String(body)
+    .split('{{OPERATOR_NAME}}').join((env && env.OPERATOR_NAME) || 'Your Organization')
+    .split('{{ABUSE_EMAIL}}').join(abuseEmail(env));
+}
+
 /** Rewrite the reference deployment's hosts and abuse address in
  *  worker-served text (llms.txt, skill.md, the developers page) to this
  *  instance's own, so the served docs describe the instance that
@@ -9383,17 +9393,17 @@ export default {
     // Legal pages, bot-readable mirror (the apex-domain copies 403 stock-Python
     // user agents; identical text lives at https://tryoids.com/legal/*).
     if (method === 'GET' && path === '/legal/terms.html') {
-      return R(new Response(legalPage('Terms of Service', TERMS_BODY), {
+      return R(new Response(legalPage('Terms of Service', legalText(TERMS_BODY, env)), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', ...pageHeaders(), ...corsHeaders() },
       }));
     }
     if (method === 'GET' && path === '/legal/privacy.html') {
-      return R(new Response(legalPage('Privacy Policy', PRIVACY_BODY), {
+      return R(new Response(legalPage('Privacy Policy', legalText(PRIVACY_BODY, env)), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', ...pageHeaders(), ...corsHeaders() },
       }));
     }
     if (method === 'GET' && path === '/legal/content-policy.html') {
-      return R(new Response(legalPage('Content Policy', CONTENT_POLICY_BODY), {
+      return R(new Response(legalPage('Content Policy', legalText(CONTENT_POLICY_BODY, env)), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', ...pageHeaders(), ...corsHeaders() },
       }));
     }

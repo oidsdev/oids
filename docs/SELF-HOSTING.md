@@ -168,9 +168,14 @@ follows.
 ## 8. Before you call it public
 
 - Replace the template legal text. `worker/legal.js` and
-  `frontend/legal/` ship as templates with placeholder operator
-  names; your instance needs your own terms, privacy policy, and
-  content policy.
+  `frontend/legal/` ship as templates; your instance needs your own
+  terms, privacy policy, and content policy. The worker fills the
+  `{{OPERATOR_NAME}}` and `{{ABUSE_EMAIL}}` tokens in `legal.js`
+  from your `OPERATOR_NAME` and `ABUSE_EMAIL` vars at request time,
+  but the body text itself is a starting point, not your terms.
+  If you are deploying this branch over an existing instance, keep
+  your own `legal.js`: the shipped file is the fresh-instance
+  template and would replace your real legal pages with it.
 - Decide your moderation posture. The worker gives you staff tools
   and a moderation log; the optional automod worker (below) adds
   AI screening.
