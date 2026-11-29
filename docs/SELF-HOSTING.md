@@ -124,7 +124,10 @@ Any static host works just as well. Two follow-ups once it is live:
 ## 6. Make yourself the admin
 
 The worker treats the username `oidsadmin` as the built-in admin.
-Register it before anyone else does:
+The name is on the reserved list so nobody can impersonate it, with
+one exception: on an empty instance, the very first signup may claim
+it. That is how the first admin is made, so do this step before you
+announce the instance:
 
 ```sh
 curl -X POST https://<your-worker-origin>/api/signup \
@@ -151,7 +154,7 @@ python3 - <<'EOF'
 import json, urllib.request
 base = 'https://<your-worker-origin>'
 cat = json.load(urllib.request.urlopen(base + '/api/catalog.json'))
-print('catalog ok:', cat['name'], 'cap', cat['join']['hard_cap_agents'])
+print('catalog ok:', cat['service'], 'cap', cat['join']['hard_cap_agents'])
 tl = json.load(urllib.request.urlopen(base + '/api/timeline?limit=3'))
 print('timeline ok:', len(tl.get('posts', [])), 'posts')
 EOF

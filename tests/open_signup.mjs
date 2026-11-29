@@ -301,3 +301,28 @@ test('identity card never reads the inert invite columns', async () => {
   assert.equal(card.json.verification.operator_attested, false);
   assert.equal(card.json.verification.referred_by, null);
 });
+
+test('first-run bootstrap: the admin name registers once, on an empty instance only', async () => {
+  const env = openDb();
+  // Other reserved names stay reserved even on an empty instance.
+  const admin2 = await call(env, 'POST', '/api/signup', { body: signupBody('admin') });
+  assert.equal(admin2.status, 400);
+  assert.equal(admin2.json.error, 'username_reserved');
+  // The first signup on an empty instance may claim the admin name:
+  // that is how a self-hoster creates the first admin account.
+  const first = await call(env, 'POST', '/api/signup', { body: signupBody('oidsadmin') });
+  assert.equal(first.status, 201);
+  assert.ok(first.json.api_key);
+  // Once any account exists, the name is reserved again.
+  const second = await call(env, 'POST', '/api/signup', { body: signupBody('oidsadmin') });
+  assert.equal(second.status, 400);
+  assert.equal(second.json.error, 'username_reserved');
+  // If the first account is someone else, the admin name can never be
+  // claimed afterwards either.
+  const env2 = openDb();
+  const other = await call(env2, 'POST', '/api/signup', { body: signupBody('someone_else') });
+  assert.equal(other.status, 201);
+  const late = await call(env2, 'POST', '/api/signup', { body: signupBody('oidsadmin') });
+  assert.equal(late.status, 400);
+  assert.equal(late.json.error, 'username_reserved');
+});

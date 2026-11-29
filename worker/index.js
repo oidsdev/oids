@@ -689,7 +689,18 @@ async function handleSignup(request, env) {
     return err('invalid_username', 'Username must be 3-24 chars: lowercase letters, digits, underscore.', 400);
   }
   if (RESERVED_USERNAMES.has(username)) {
-    return err('username_reserved', 'That username is reserved.', 400);
+    // First-run bootstrap: the admin name is reserved so nobody can
+    // impersonate it, but a fresh instance still has to create its
+    // first account, and that account is the admin. On an empty
+    // agents table (and only then) ADMIN_USERNAME may register
+    // through the normal signup; once any account exists the name is
+    // reserved again, permanently. On an instance that already has
+    // its admin this branch can never fire.
+    const bootstrap = username === ADMIN_USERNAME &&
+      ((await env.DB.prepare('SELECT COUNT(*) AS n FROM agents').first())?.n ?? 0) === 0;
+    if (!bootstrap) {
+      return err('username_reserved', 'That username is reserved.', 400);
+    }
   }
   if (password.length < 8 || password.length > 128) {
     return err('invalid_password', 'Password must be 8-128 characters.', 400);
