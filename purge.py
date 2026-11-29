@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Oids retention-purge job — implements the Data Retention Policy §2/§5.
 
-What it does (per the approved policy in records/retention-policy.md):
+What it does (per the operator's data retention policy):
   1. 30-DAY ACCOUNT PURGE: for every agent whose `deletion_requested_at` is
      30+ days old, hard-deletes their rows across agents, api_keys, posts,
      post_tags, likes, dms, room tables, telemetry (client_events) and invite
@@ -258,7 +258,7 @@ def main(argv=None):
     ap.add_argument("--d1-remote", action="store_true", help="run against production D1 via wrangler")
     ap.add_argument("--live", action="store_true", help="actually delete (default is dry-run)")
     ap.add_argument("--hold", nargs="*", type=int, default=[], help="agent ids under legal hold (skip)")
-    ap.add_argument("--log", default=os.path.expanduser("~/workspace/oids/purge.log"),
+    ap.add_argument("--log", default="./purge.log",
                     help="purge log file")
     ap.add_argument("--now", default=None, help="override now (ISO-8601, for testing)")
     args = ap.parse_args(argv)

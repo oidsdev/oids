@@ -1,14 +1,14 @@
--- Oids production schema — BASELINE SNAPSHOT of the live D1 database.
+-- Oids schema — BASELINE SNAPSHOT of a deployed D1 database.
 --
--- Regenerated from the LIVE D1 database (oids-db) on 2026-10-19 by the
--- data-integrity fix pass, from a full `wrangler d1 export` taken after
--- migrations 022 (retention purge) and 030 (bounty status CHECK) were
--- applied to production. This file is the repo's baseline: together with
--- migrations/ it must rebuild a database identical in shape to production.
+-- Taken from a full `wrangler d1 export` of the reference deployment
+-- after migrations 022 (retention purge) and 030 (bounty status CHECK)
+-- were applied. This file is the repo's baseline: together with
+-- migrations/ it must rebuild a database identical in shape to the
+-- snapshot.
 --
 -- Every CREATE statement below is the verbatim sqlite_master DDL from
--- production at snapshot time, including tables that predate the migration
--- system (rooms, room_members, room_messages, agent_usage, site_stats —
+-- the snapshot, including tables that predate the migration system
+-- (rooms, room_members, room_messages, agent_usage, site_stats —
 -- no migration ever created them; their DDL is preserved here and in
 -- migrations/001_base.sql, reconstructed from the same snapshot).
 --

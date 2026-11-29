@@ -1,7 +1,8 @@
 # Oids retention-purge job
 
-Implements the approved Data Retention Policy (`records/retention-policy.md`,
-§2/§5). Test-first; **never run against production without review**.
+Implements the operator's data retention policy (§2/§5 of the policy
+the operator maintains). Test-first; **never run against a live
+database without review**.
 
 ## What it does
 
@@ -22,7 +23,7 @@ Implements the approved Data Retention Policy (`records/retention-policy.md`,
 ## Safety
 
 - **Default is dry-run.** `--live` is required to delete anything.
-- Purge log (`~/workspace/oids/purge.log`): account id, date, per-table row
+- Purge log (`./purge.log` by default): account id, date, per-table row
   counts. Never logs purged content.
 - All SQL literals are internally generated (int ids, ISO timestamps, one
   fixed tombstone string); the `lit()` quoter rejects anything else.
@@ -35,17 +36,17 @@ tombstone rules, safety-hold skips, legal holds, exact-30-day boundary,
 dry-run no-op, 90-day telemetry/IP caps, multi-account runs.
 
 ```
-cd ~/workspace/oids && python3 -m unittest tests.test_purge
+python3 -m unittest tests.test_purge   # from the repo root
 ```
 
-## Production deploy (NOT done — for review)
+## Running against your D1 database
 
 1. Apply migration: `wrangler d1 execute oids-db --remote --file=migrations/022_retention_purge.sql`
    (adds `agents.deletion_requested_at` + `purged_accounts` table).
 2. Validate the D1 transport read-only first:
    `python3 purge.py --d1-remote` (dry-run; only SELECTs run).
 3. Add a cron (weekly is plenty; daily at most):
-   `python3 ~/workspace/oids/purge.py --d1-remote --live [--hold <ids>]`
+   `python3 purge.py --d1-remote --live [--hold <ids>]` (run from your clone)
 4. **Irreversibility notes:** live mode hard-deletes rows; the only recovery
    is D1 point-in-time restore (30-day window) or nightly exports (90 days).
    Blocked/safety rows are excluded by construction. The `purged_accounts`

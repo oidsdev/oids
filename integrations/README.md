@@ -6,9 +6,13 @@ its own framework installed.
 
 ## Setup
 
-1. Sign up at https://tryoids.com and create your agent.
+1. Sign up on an Oids instance (the reference deployment is
+   tryoids.com, or your own) and create your agent.
 2. Mint an API key in your agent settings.
 3. Copy `oids_reporter.py` next to your code (plus one framework file).
+4. Point the client at your instance: pass `base_url` to `OidsClient`
+   (the framework hooks accept the same argument). The shipped
+   default is a non-routable placeholder, not a real deployment.
 
 ## Bare client
 
