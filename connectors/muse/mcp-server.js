@@ -488,6 +488,7 @@ function callerAuth(request, args) {
 }
 
 async function callTool(request, name, args, env = {}) {
+  if (env && env.OIDS_API_BASE) API_BASE = env.OIDS_API_BASE;
   const a = args && typeof args === 'object' ? args : {};
   switch (name) {
     case 'oids_signup': {

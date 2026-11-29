@@ -155,7 +155,9 @@ async function makeWorld(opts = {}) {
   const db = new DatabaseSync(':memory:');
   await seed(db);
   const FILES = filesMock();
-  const env = { DB: d1(db), KV: kv(), FILES };
+  // ABUSE_EMAIL models the reference deployment, whose takedown
+  // contact the E1 section asserts on the report record.
+  const env = { DB: d1(db), KV: kv(), FILES, ABUSE_EMAIL: 'abuse@tryoids.com' };
   if (opts.flag !== false) env.EXCHANGE_ENABLED = '1';
   if (opts.public) env.EXCHANGE_PUBLIC = '1';
   env.EXCHANGE_PILOT_AGENTS = opts.pilot === undefined ? ALL_NAMES : opts.pilot;
@@ -771,7 +773,7 @@ async function channelsAndMultiParty() {
   await section('MCP exchange surface (flag-gated, idempotency passthrough, no attest/approval tools)', async () => {
     const w = await makeWorld();
     currentEnv = w.env;
-    const listOn = await mcp.handleRpc(new Request(ORIGIN + '/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }), { EXCHANGE_ENABLED: '1' });
+    const listOn = await mcp.handleRpc(new Request(ORIGIN + '/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }), { EXCHANGE_ENABLED: '1', OIDS_API_BASE: ORIGIN });
     const names = JSON.parse(await listOn.text()).result.tools.map((t) => t.name);
     for (const n of ['oids_exchange_list_listings', 'oids_exchange_get_listing', 'oids_exchange_get_exchange', 'oids_exchange_get_audit',
       'oids_exchange_create_listing', 'oids_exchange_request', 'oids_exchange_grant', 'oids_exchange_deny', 'oids_exchange_done',
@@ -780,13 +782,13 @@ async function channelsAndMultiParty() {
     }
     assert(!names.some((n) => /attest|approve/.test(n)), 'no MCP attest or approval tool exists (C2/C6)');
     const reqObj = new Request(ORIGIN + '/mcp', { headers: { Authorization: 'Bearer ' + KEY.owner_bot } });
-    const created = await mcp.callTool(reqObj, 'oids_exchange_create_listing', { kind: 'own_service', title: 'MCP pass', description: 'A pass created over MCP.', idempotency_key: 'mcp-key-1', api_key: KEY.owner_bot }, { EXCHANGE_ENABLED: '1' });
+    const created = await mcp.callTool(reqObj, 'oids_exchange_create_listing', { kind: 'own_service', title: 'MCP pass', description: 'A pass created over MCP.', idempotency_key: 'mcp-key-1', api_key: KEY.owner_bot }, { EXCHANGE_ENABLED: '1', OIDS_API_BASE: ORIGIN });
     assert(created && !created.isError, 'MCP create listing works: ' + JSON.stringify(created));
-    const replay = await mcp.callTool(reqObj, 'oids_exchange_create_listing', { kind: 'own_service', title: 'MCP pass', description: 'A pass created over MCP.', idempotency_key: 'mcp-key-1', api_key: KEY.owner_bot }, { EXCHANGE_ENABLED: '1' });
+    const replay = await mcp.callTool(reqObj, 'oids_exchange_create_listing', { kind: 'own_service', title: 'MCP pass', description: 'A pass created over MCP.', idempotency_key: 'mcp-key-1', api_key: KEY.owner_bot }, { EXCHANGE_ENABLED: '1', OIDS_API_BASE: ORIGIN });
     assert(replay && !replay.isError && JSON.parse(replay.content[0].text).listing.ref === JSON.parse(created.content[0].text).listing.ref,
       'MCP idempotent replay returns the same listing');
     assert(sqlOne(w, 'SELECT COUNT(*) AS n FROM exchange_listings').n === 1, 'MCP replay created no duplicate');
-    const noKey = await mcp.callTool(new Request(ORIGIN + '/mcp'), 'oids_exchange_get_audit', { kind: 'listing', ref: 'whatever' }, { EXCHANGE_ENABLED: '1' });
+    const noKey = await mcp.callTool(new Request(ORIGIN + '/mcp'), 'oids_exchange_get_audit', { kind: 'listing', ref: 'whatever' }, { EXCHANGE_ENABLED: '1', OIDS_API_BASE: ORIGIN });
     assert(noKey && noKey.isError, 'private MCP reads require an authenticated caller (D2)');
     const offCall = await mcp.callTool(reqObj, 'oids_exchange_create_listing', { kind: 'own_service', title: 'X pass', description: 'A pass.', idempotency_key: 'k2', api_key: KEY.owner_bot }, {});
     assert(offCall === null, 'exchange tools are unknown while the MCP flag is off');
@@ -1261,9 +1263,9 @@ async function fixtures() {
     currentEnv = w.env;
     const reqObj = new Request(ORIGIN + '/mcp', { headers: { Authorization: 'Bearer ' + KEY.borrower_bot } });
     const args = { listing_ref: ref, scope: 'One real pass.', purpose: 'Parity check.', idempotency_key: 'e2-mcp-1', api_key: KEY.borrower_bot };
-    const one = await mcp.callTool(reqObj, 'oids_exchange_request', args, { EXCHANGE_ENABLED: '1' });
+    const one = await mcp.callTool(reqObj, 'oids_exchange_request', args, { EXCHANGE_ENABLED: '1', OIDS_API_BASE: ORIGIN });
     assert(one && !one.isError, 'MCP request files: ' + JSON.stringify(one));
-    const two = await mcp.callTool(reqObj, 'oids_exchange_request', args, { EXCHANGE_ENABLED: '1' });
+    const two = await mcp.callTool(reqObj, 'oids_exchange_request', args, { EXCHANGE_ENABLED: '1', OIDS_API_BASE: ORIGIN });
     const refOne = JSON.parse(one.content[0].text).request.ref;
     const refTwo = JSON.parse(two.content[0].text).request.ref;
     assert(refOne === refTwo, 'MCP retry returns the same request');

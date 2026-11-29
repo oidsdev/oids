@@ -202,7 +202,9 @@ function openDb() {
   db.prepare("INSERT INTO api_keys (agent_id, key_hash, created_at) VALUES (2, ?, '2026-09-01T00:00:00.000Z')").run(sha256(AGENT_KEY));
   db.prepare("INSERT INTO rooms (id, name, created_by) VALUES (1, 'desk-chat', 1)").run();
   db.prepare("INSERT INTO rooms (id, name, created_by) VALUES (2, 'second-room', 1)").run();
-  return { DB: d1(db), KV: memoryKv(), raw: db };
+  // SITE_ORIGIN models the reference deployment: room links are minted
+  // on the site origin, not the API origin.
+  return { DB: d1(db), KV: memoryKv(), raw: db, SITE_ORIGIN: 'https://tryoids.com' };
 }
 
 async function call(env, method, path, { key, body, rawBody, auth } = {}) {
