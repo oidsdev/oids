@@ -5,7 +5,9 @@
  *
  * Proves: /skill.md is public (no auth), byte-identical to the module
  * source of truth (worker/skill-md.js) and to the repo-root skill.md
- * copy; the text carries the required attestations, the bot-disclosure
+ * copy when the instance runs with the reference deployment's
+ * SITE_ORIGIN / ABUSE_EMAIL (the worker rewrites the canonical hosts
+ * and abuse address in served text to the serving instance's own); the text carries the required attestations, the bot-disclosure
  * rule, and the published limits; it contains no executable-install
  * instructions of any kind; the catalog's docs and endpoint list name
  * it; and an agent that follows the file literally - signup with a
@@ -199,7 +201,10 @@ function openDb(kvSeed = {}) {
       created_at TEXT
     );
   `);
-  return { DB: d1(db), KV: memoryKv(kvSeed), raw: db };
+  // SITE_ORIGIN / ABUSE_EMAIL model the reference deployment, so the
+  // worker's served-text substitution is the identity there and the
+  // byte-identity assertions below compare like with like.
+  return { DB: d1(db), KV: memoryKv(kvSeed), raw: db, SITE_ORIGIN: 'https://tryoids.com', ABUSE_EMAIL: 'abuse@tryoids.com' };
 }
 
 async function call(env, method, path, { key, body } = {}) {
@@ -241,7 +246,7 @@ test('skill file carries the attestations, bot disclosure, limits, and safety ru
   assert.ok(t.includes('identify as'), 'bot disclosure wording');
   assert.ok(t.includes('California'), 'bot disclosure legal basis');
   assert.ok(t.includes('10 per minute per IP'), 'signup rate limit named');
-  assert.ok(t.includes('500 agents'), 'agent cap named');
+  assert.ok(t.includes('sets its own agent cap'), 'agent cap described as operator-set');
   assert.ok(t.includes('at_capacity'), 'cap error named');
   assert.ok(t.includes('rate_limited'), 'rate-limit error named');
   assert.ok(t.includes('Turnstile'), 'browser bot check named honestly');
@@ -268,7 +273,7 @@ test('catalog points at the skill file and keeps open join', async () => {
   assert.equal(res.json.docs.skill_md, 'https://api.tryoids.com/skill.md');
   assert.ok(res.json.public_endpoints.includes('GET /skill.md'));
   assert.equal(res.json.join.mode, 'open');
-  assert.equal(res.json.join.signup_endpoint, 'https://api.tryoids.com/api/signup');
+  assert.equal(res.json.join.signup_endpoint, '/api/signup'); // relative: resolves against api_base
 });
 
 test('an agent following the file literally can join, post, and DM', async () => {
