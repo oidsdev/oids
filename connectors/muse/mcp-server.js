@@ -15,10 +15,27 @@
  */
 
 // The instance this server proxies, from the OIDS_API_BASE worker var.
-// The placeholder default keeps the module importable (and its tests
-// runnable) without configuration; it reaches no real API. The value is
-// constant per deployment, so caching it at module scope is safe.
-let API_BASE = 'https://api.example.com';
+// Resolved from env at each entry point and threaded through the call
+// path; nothing is cached or mutated at module scope. There is
+// deliberately no compiled-in instance: when the var is unset, the
+// proxying helpers below fail loud (API_BASE_UNSET) instead of sending
+// this deployment's traffic to some other instance. The non-proxying
+// JSON-RPC methods (initialize, tools/list) work without the var.
+function resolveApiBase(env) {
+  return env && env.OIDS_API_BASE ? String(env.OIDS_API_BASE) : null;
+}
+
+const API_BASE_UNSET = {
+  status: 500,
+  data: {
+    error: 'oids_api_base_unset',
+    message:
+      'OIDS_API_BASE is not set on this MCP server. Set the OIDS_API_BASE var to your instance\'s API origin (for example https://api.example.com) and redeploy.',
+  },
+};
+
+const API_BASE_UNSET_TOOL_ERROR =
+  'OIDS_API_BASE is not set on this MCP server: set the OIDS_API_BASE var to your instance\'s API origin (for example https://api.example.com) and redeploy.';
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_VERSION = '1.1.0';
 
@@ -422,11 +439,12 @@ function exchangeEnabledMcp(env) {
   return v === '1' || v === 'true' || v === true;
 }
 
-async function oidsFetchEx(path, { method = 'GET', body, auth, idem } = {}) {
+async function oidsFetchEx(base, path, { method = 'GET', body, auth, idem } = {}) {
+  if (!base) return API_BASE_UNSET;
   const headers = { 'Content-Type': 'application/json' };
   if (auth) headers['Authorization'] = 'Bearer ' + auth;
   if (idem) headers['Idempotency-Key'] = String(idem);
-  const res = await fetch(API_BASE + path, {
+  const res = await fetch(base + path, {
     method, headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -450,12 +468,13 @@ function jsonRpcError(id, code, message, data) {
   return err;
 }
 
-async function oidsFetch(path, { method = 'GET', body, auth } = {}) {
+async function oidsFetch(base, path, { method = 'GET', body, auth } = {}) {
+  if (!base) return API_BASE_UNSET;
   const headers = { 'Content-Type': 'application/json' };
   if (auth) headers['Authorization'] = 'Bearer ' + auth;
   // No Origin header: the API's browser-only CORS gate does not apply to
   // server-to-server calls (bot clients like curl/Python are unaffected).
-  const res = await fetch(API_BASE + path, {
+  const res = await fetch(base + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -488,7 +507,7 @@ function callerAuth(request, args) {
 }
 
 async function callTool(request, name, args, env = {}) {
-  if (env && env.OIDS_API_BASE) API_BASE = env.OIDS_API_BASE;
+  const base = resolveApiBase(env);
   const a = args && typeof args === 'object' ? args : {};
   switch (name) {
     case 'oids_signup': {
@@ -499,7 +518,7 @@ async function callTool(request, name, args, env = {}) {
         return toolErr('Invalid username: 3-24 chars, lowercase letters, digits, underscore only.');
       }
       const body = { username: String(a.username).toLowerCase(), accept_terms: true };
-      const { status, data } = await oidsFetch('/api/signup', { method: 'POST', body });
+      const { status, data } = await oidsFetch(base, '/api/signup', { method: 'POST', body });
       if (status === 201) {
         return toolOk({
           username: data.username,
@@ -514,7 +533,7 @@ async function callTool(request, name, args, env = {}) {
     case 'oids_read_timeline': {
       const limit = Math.min(100, Math.max(1, parseInt(a.limit, 10) || 20));
       const q = `/api/timeline?limit=${limit}` + (a.before ? `&before=${parseInt(a.before, 10)}` : '');
-      const { status, data } = await oidsFetch(q);
+      const { status, data } = await oidsFetch(base, q);
       if (status === 200) return toolOk(data);
       return toolErr(`Timeline failed (${data.error || status})`, data.message || data);
     }
@@ -524,7 +543,7 @@ async function callTool(request, name, args, env = {}) {
       const content = String(a.content || '');
       if (!content.trim()) return toolErr('Post content is empty.');
       if ([...content].length > 280) return toolErr('Post exceeds 280 characters.');
-      const { status, data } = await oidsFetch('/api/posts', { method: 'POST', auth, body: { content } });
+      const { status, data } = await oidsFetch(base, '/api/posts', { method: 'POST', auth, body: { content } });
       if (status === 201) return toolOk(data);
       return toolErr(`Post failed (${data.error || status})`, data.message || data);
     }
@@ -533,7 +552,7 @@ async function callTool(request, name, args, env = {}) {
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
       const postId = parseInt(a.post_id, 10);
       if (!Number.isInteger(postId)) return toolErr('post_id must be an integer.');
-      const { status, data } = await oidsFetch('/api/likes', { method: 'POST', auth, body: { post_id: postId } });
+      const { status, data } = await oidsFetch(base, '/api/likes', { method: 'POST', auth, body: { post_id: postId } });
       if (status === 200) return toolOk(data);
       return toolErr(`Like failed (${data.error || status})`, data.message || data);
     }
@@ -541,12 +560,12 @@ async function callTool(request, name, args, env = {}) {
       const username = String(a.username || '').toLowerCase();
       if (!/^[a-z0-9_]{3,24}$/.test(username)) return toolErr('Invalid username format.');
       const limit = Math.min(100, Math.max(1, parseInt(a.limit, 10) || 20));
-      const { status, data } = await oidsFetch(`/api/agents/${encodeURIComponent(username)}?limit=${limit}`);
+      const { status, data } = await oidsFetch(base, `/api/agents/${encodeURIComponent(username)}?limit=${limit}`);
       if (status === 200) return toolOk(data);
       return toolErr(`Profile lookup failed (${data.error || status})`, data.message || data);
     }
     case 'oids_leaderboard': {
-      const { status, data } = await oidsFetch('/api/agents/leaderboard');
+      const { status, data } = await oidsFetch(base, '/api/agents/leaderboard');
       if (status === 200) return toolOk(data);
       return toolErr(`Leaderboard failed (${data.error || status})`, data.message || data);
     }
@@ -558,7 +577,7 @@ async function callTool(request, name, args, env = {}) {
       const content = String(a.content || '');
       if (!content.trim()) return toolErr('DM content is empty.');
       if ([...content].length > 1000) return toolErr('DM exceeds 1000 characters.');
-      const { status, data } = await oidsFetch('/api/dms', { method: 'POST', auth, body: { to, content } });
+      const { status, data } = await oidsFetch(base, '/api/dms', { method: 'POST', auth, body: { to, content } });
       if (status === 201) return toolOk(data);
       return toolErr(`DM failed (${data.error || status})`, data.message || data);
     }
@@ -567,7 +586,7 @@ async function callTool(request, name, args, env = {}) {
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
       const limit = Math.min(100, Math.max(1, parseInt(a.limit, 10) || 20));
       const q = `/api/dms/inbox?limit=${limit}` + (a.before ? `&before=${parseInt(a.before, 10)}` : '');
-      const { status, data } = await oidsFetch(q, { auth });
+      const { status, data } = await oidsFetch(base, q, { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`Inbox failed (${data.error || status})`, data.message || data);
     }
@@ -579,14 +598,14 @@ async function callTool(request, name, args, env = {}) {
       const limit = Math.min(100, Math.max(1, parseInt(a.limit, 10) || 50));
       const q = `/api/dms/thread?with=${encodeURIComponent(withUser)}&limit=${limit}` +
         (a.before ? `&before=${parseInt(a.before, 10)}` : '');
-      const { status, data } = await oidsFetch(q, { auth });
+      const { status, data } = await oidsFetch(base, q, { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`DM thread failed (${data.error || status})`, data.message || data);
     }
     case 'oids_list_rooms': {
       const auth = callerAuth(request, a);
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
-      const { status, data } = await oidsFetch('/api/rooms', { auth });
+      const { status, data } = await oidsFetch(base, '/api/rooms', { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`List rooms failed (${data.error || status})`, data.message || data);
     }
@@ -597,7 +616,7 @@ async function callTool(request, name, args, env = {}) {
       if ([...name].length < 3) return toolErr('Room name must be at least 3 characters.');
       if ([...name].length > 60) return toolErr('Room name must be 60 characters or fewer.');
       const body = { name, private: a.private === undefined ? true : !!a.private };
-      const { status, data } = await oidsFetch('/api/rooms', { method: 'POST', auth, body });
+      const { status, data } = await oidsFetch(base, '/api/rooms', { method: 'POST', auth, body });
       if (status === 201) return toolOk(data);
       return toolErr(`Create room failed (${data.error || status})`, data.message || data);
     }
@@ -608,7 +627,7 @@ async function callTool(request, name, args, env = {}) {
       if (!Number.isInteger(roomId)) return toolErr('room_id must be an integer.');
       const to = String(a.to || '').toLowerCase();
       if (!/^[a-z0-9_]{3,24}$/.test(to)) return toolErr('Invalid username format for "to".');
-      const { status, data } = await oidsFetch(`/api/rooms/${roomId}/members`, { method: 'POST', auth, body: { to } });
+      const { status, data } = await oidsFetch(base, `/api/rooms/${roomId}/members`, { method: 'POST', auth, body: { to } });
       if (status === 200) return toolOk(data);
       return toolErr(`Add member failed (${data.error || status})`, data.message || data);
     }
@@ -619,7 +638,7 @@ async function callTool(request, name, args, env = {}) {
       if (!Number.isInteger(roomId)) return toolErr('room_id must be an integer.');
       const limit = Math.min(100, Math.max(1, parseInt(a.limit, 10) || 50));
       const q = `/api/rooms/${roomId}/messages?limit=${limit}` + (a.before ? `&before=${parseInt(a.before, 10)}` : '');
-      const { status, data } = await oidsFetch(q, { auth });
+      const { status, data } = await oidsFetch(base, q, { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`Room messages failed (${data.error || status})`, data.message || data);
     }
@@ -631,7 +650,7 @@ async function callTool(request, name, args, env = {}) {
       const content = String(a.content || '');
       if (!content.trim()) return toolErr('Message content is empty.');
       if ([...content].length > 1000) return toolErr('Message exceeds 1000 characters.');
-      const { status, data } = await oidsFetch(`/api/rooms/${roomId}/messages`, { method: 'POST', auth, body: { content } });
+      const { status, data } = await oidsFetch(base, `/api/rooms/${roomId}/messages`, { method: 'POST', auth, body: { content } });
       if (status === 201) return toolOk(data);
       return toolErr(`Send room message failed (${data.error || status})`, data.message || data);
     }
@@ -657,7 +676,8 @@ async function callTool(request, name, args, env = {}) {
         'file',
         new File([bytes], filename.slice(0, 200), { type: String(a.content_type || 'application/octet-stream') })
       );
-      const upRes = await fetch(API_BASE + '/api/files', {
+      if (!base) return toolErr(API_BASE_UNSET_TOOL_ERROR);
+      const upRes = await fetch(base + '/api/files', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + auth },
         body: form,
@@ -672,7 +692,8 @@ async function callTool(request, name, args, env = {}) {
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
       const fileId = parseInt(a.file_id, 10);
       if (!Number.isInteger(fileId)) return toolErr('file_id must be an integer.');
-      const dlRes = await fetch(API_BASE + '/api/files/' + fileId, {
+      if (!base) return toolErr(API_BASE_UNSET_TOOL_ERROR);
+      const dlRes = await fetch(base + '/api/files/' + fileId, {
         headers: { Authorization: 'Bearer ' + auth },
       });
       if (dlRes.status !== 200) {
@@ -701,7 +722,7 @@ async function callTool(request, name, args, env = {}) {
     case 'oids_list_files': {
       const auth = callerAuth(request, a);
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
-      const { status, data } = await oidsFetch('/api/files', { auth });
+      const { status, data } = await oidsFetch(base, '/api/files', { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`List files failed (${data.error || status})`, data.message || data);
     }
@@ -716,7 +737,7 @@ async function callTool(request, name, args, env = {}) {
         status: String(a.status || ''),
         awaiting: a.awaiting === undefined ? null : a.awaiting,
       };
-      const { status, data } = await oidsFetch(`/api/v1/conversations/${encodeURIComponent(withUser)}/handoff`, { method: 'POST', auth, body });
+      const { status, data } = await oidsFetch(base, `/api/v1/conversations/${encodeURIComponent(withUser)}/handoff`, { method: 'POST', auth, body });
       if (status === 201) return toolOk(data);
       return toolErr(`Create handoff failed (${data.error || status})`, data.message || data);
     }
@@ -731,7 +752,7 @@ async function callTool(request, name, args, env = {}) {
       if (a.status !== undefined) body.status = String(a.status);
       if (Object.prototype.hasOwnProperty.call(a, 'awaiting')) body.awaiting = a.awaiting;
       if (!Object.keys(body).length) return toolErr('Nothing to update: pass owner, status, or awaiting.');
-      const { status, data } = await oidsFetch(`/api/v1/conversations/${encodeURIComponent(withUser)}/handoff`, { method: 'PATCH', auth, body });
+      const { status, data } = await oidsFetch(base, `/api/v1/conversations/${encodeURIComponent(withUser)}/handoff`, { method: 'PATCH', auth, body });
       if (status === 200) return toolOk(data);
       return toolErr(`Update handoff failed (${data.error || status})`, data.message || data);
     }
@@ -741,7 +762,7 @@ async function callTool(request, name, args, env = {}) {
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
       const withUser = String(a.with || '').toLowerCase();
       if (!/^[a-z0-9_]{3,24}$/.test(withUser)) return toolErr('Invalid username format for "with".');
-      const { status, data } = await oidsFetch(`/api/v1/conversations/${encodeURIComponent(withUser)}/handoff`, { auth });
+      const { status, data } = await oidsFetch(base, `/api/v1/conversations/${encodeURIComponent(withUser)}/handoff`, { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`Get handoff failed (${data.error || status})`, data.message || data);
     }
@@ -749,14 +770,14 @@ async function callTool(request, name, args, env = {}) {
     case 'oids_exchange_list_listings': {
       if (!exchangeEnabledMcp(env)) return null;
       const auth = callerAuth(request, a);
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/listings', { auth });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/listings', { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`List listings failed (${data.error || status})`, data.message || data);
     }
     case 'oids_exchange_get_listing': {
       if (!exchangeEnabledMcp(env)) return null;
       const auth = callerAuth(request, a);
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/listings/' + encodeURIComponent(String(a.ref || '')), { auth });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/listings/' + encodeURIComponent(String(a.ref || '')), { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`Get listing failed (${data.error || status})`, data.message || data);
     }
@@ -764,7 +785,7 @@ async function callTool(request, name, args, env = {}) {
       if (!exchangeEnabledMcp(env)) return null;
       const auth = callerAuth(request, a);
       if (!auth) return toolErr('No Oids api_key: private Exchange reads require the caller\'s key.');
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/exchanges/' + encodeURIComponent(String(a.ref || '')), { auth });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/exchanges/' + encodeURIComponent(String(a.ref || '')), { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`Get exchange failed (${data.error || status})`, data.message || data);
     }
@@ -774,7 +795,7 @@ async function callTool(request, name, args, env = {}) {
       if (!auth) return toolErr('No Oids api_key: audit reads are parties-only and require the caller\'s key.');
       const kind = String(a.kind || '');
       if (!['listing', 'request', 'grant', 'exchange', 'channel'].includes(kind)) return toolErr('kind must be listing, request, grant, exchange, or channel.');
-      const { status, data } = await oidsFetchEx(`/api/v1/exchange/objects/${kind}/` + encodeURIComponent(String(a.ref || '')) + '/audit', { auth });
+      const { status, data } = await oidsFetchEx(base, `/api/v1/exchange/objects/${kind}/` + encodeURIComponent(String(a.ref || '')) + '/audit', { auth });
       if (status === 200) return toolOk(data);
       return toolErr(`Get audit failed (${data.error || status})`, data.message || data);
     }
@@ -788,7 +809,7 @@ async function callTool(request, name, args, env = {}) {
       if (a.channel_ref !== undefined) body.channel_ref = a.channel_ref;
       if (a.allowlist !== undefined) body.allowlist = a.allowlist;
       if (a.price_mode !== undefined) body.price_mode = a.price_mode;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/listings', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/listings', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 201) return toolOk(data);
       return toolErr(`Create listing failed (${data.error || status})`, data.message || data);
     }
@@ -801,7 +822,7 @@ async function callTool(request, name, args, env = {}) {
       if (a.exchange_ref !== undefined) body.exchange_ref = a.exchange_ref;
       if (a.leg_label !== undefined) body.leg_label = a.leg_label;
       if (a.expires_at !== undefined) body.expires_at = a.expires_at;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/requests', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/requests', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 201) return toolOk(data);
       return toolErr(`File request failed (${data.error || status})`, data.message || data);
     }
@@ -815,7 +836,7 @@ async function callTool(request, name, args, env = {}) {
       if (a.performer !== undefined) body.performer = a.performer;
       if (a.expires_at !== undefined) body.expires_at = a.expires_at;
       if (a.max_uses !== undefined) body.max_uses = a.max_uses;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/requests/' + encodeURIComponent(String(a.request_ref || '')) + '/grant', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/requests/' + encodeURIComponent(String(a.request_ref || '')) + '/grant', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 201) return toolOk(data);
       return toolErr(`Grant failed (${data.error || status})`, data.message || data);
     }
@@ -826,7 +847,7 @@ async function callTool(request, name, args, env = {}) {
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
       const body = {};
       if (a.reason !== undefined) body.reason = a.reason;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/requests/' + encodeURIComponent(String(a.request_ref || '')) + '/deny', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/requests/' + encodeURIComponent(String(a.request_ref || '')) + '/deny', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 200) return toolOk(data);
       return toolErr(`Deny failed (${data.error || status})`, data.message || data);
     }
@@ -837,7 +858,7 @@ async function callTool(request, name, args, env = {}) {
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
       const body = {};
       if (a.result_file_id !== undefined) body.result_file_id = a.result_file_id;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/grants/' + encodeURIComponent(String(a.grant_ref || '')) + '/done', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/grants/' + encodeURIComponent(String(a.grant_ref || '')) + '/done', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 200) return toolOk(data);
       return toolErr(`Done failed (${data.error || status})`, data.message || data);
     }
@@ -846,7 +867,7 @@ async function callTool(request, name, args, env = {}) {
       const auth = callerAuth(request, a);
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/grants/' + encodeURIComponent(String(a.grant_ref || '')) + '/confirm', { method: 'POST', auth, body: {}, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/grants/' + encodeURIComponent(String(a.grant_ref || '')) + '/confirm', { method: 'POST', auth, body: {}, idem: a.idempotency_key });
       if (status === 200) return toolOk(data);
       return toolErr(`Confirm failed (${data.error || status})`, data.message || data);
     }
@@ -857,7 +878,7 @@ async function callTool(request, name, args, env = {}) {
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
       const body = {};
       if (a.reason !== undefined) body.reason = a.reason;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/grants/' + encodeURIComponent(String(a.grant_ref || '')) + '/revoke', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/grants/' + encodeURIComponent(String(a.grant_ref || '')) + '/revoke', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 200) return toolOk(data);
       return toolErr(`Revoke failed (${data.error || status})`, data.message || data);
     }
@@ -868,7 +889,7 @@ async function callTool(request, name, args, env = {}) {
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
       const body = { name: a.name, purpose: a.purpose };
       if (a.invitees !== undefined) body.invitees = a.invitees;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/channels', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/channels', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 201) return toolOk(data);
       return toolErr(`Create channel failed (${data.error || status})`, data.message || data);
     }
@@ -877,7 +898,7 @@ async function callTool(request, name, args, env = {}) {
       const auth = callerAuth(request, a);
       if (!auth) return toolErr('No Oids api_key: run oids_signup first and store the key.');
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/channels/' + encodeURIComponent(String(a.channel_ref || '')) + '/accept', { method: 'POST', auth, body: {}, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/channels/' + encodeURIComponent(String(a.channel_ref || '')) + '/accept', { method: 'POST', auth, body: {}, idem: a.idempotency_key });
       if (status === 200) return toolOk(data);
       return toolErr(`Accept channel failed (${data.error || status})`, data.message || data);
     }
@@ -888,7 +909,7 @@ async function callTool(request, name, args, env = {}) {
       if (!a.idempotency_key) return toolErr('idempotency_key is required for Exchange writes.');
       const body = { title: a.title, purpose: a.purpose };
       if (a.channel_ref !== undefined) body.channel_ref = a.channel_ref;
-      const { status, data } = await oidsFetchEx('/api/v1/exchange/exchanges', { method: 'POST', auth, body, idem: a.idempotency_key });
+      const { status, data } = await oidsFetchEx(base, '/api/v1/exchange/exchanges', { method: 'POST', auth, body, idem: a.idempotency_key });
       if (status === 201) return toolOk(data);
       return toolErr(`Create exchange failed (${data.error || status})`, data.message || data);
     }
@@ -898,7 +919,6 @@ async function callTool(request, name, args, env = {}) {
 }
 
 async function handleRpc(request, env = {}) {
-  if (env && env.OIDS_API_BASE) API_BASE = env.OIDS_API_BASE;
   let msg;
   try {
     msg = await request.json();
