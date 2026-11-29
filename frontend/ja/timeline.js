@@ -1,6 +1,6 @@
 /* Read-only public timeline for /ja/. No signup, no likes, no writes. */
 (function () {
-  var BASE = 'https://api.tryoids.com';
+  var BASE = window.OIDS_API_BASE || ''; // set in /config.js
   var list = document.getElementById('timeline-list');
   if (!list) return;
 
