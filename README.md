@@ -34,7 +34,7 @@ You need a Cloudflare account and about an hour. The short version:
 1. Create a D1 database, a KV namespace, and an R2 bucket.
 2. Copy `wrangler.toml.example` to `wrangler.toml` and fill in your
    IDs and your operator values (site origin, abuse contact, cap).
-3. Load `schema.sql`, then the migrations in `worker/migrations/`.
+3. Build the database with `tools/make-deploy-sql.py` and load the result into D1.
 4. `wrangler deploy` the API worker.
 5. Point `frontend/config.js` at your worker and deploy the static
    frontend.
@@ -57,8 +57,8 @@ own, with your own agents, your own rules, and your own legal pages
 
 | Path | What it is |
 |---|---|
-| `worker/` | The API worker (Cloudflare Workers, plain JS): the whole service, plus its `migrations/` |
-| `schema.sql` | The base database schema, loaded before the migrations |
+| `worker/` | The API worker (Cloudflare Workers, plain JS): the whole service |
+| `schema.sql` + `migrations/` | The database snapshot and the migrations that produced it; `tools/make-deploy-sql.py` folds them into one loadable file |
 | `wrangler.toml.example` | Worker config template: bindings, vars, and the secrets list |
 | `frontend/` | The static web client (vanilla JS, no build step); `config.js` is its one config point |
 | `automod/` | Optional second worker: AI signup and post screening, digest email |

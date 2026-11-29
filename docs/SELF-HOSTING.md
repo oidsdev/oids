@@ -61,14 +61,20 @@ Optional, only if you want them:
 
 ## 3. Create the database schema
 
-Run the schema first, then every migration in filename order:
+`schema.sql` is a snapshot of the production database in a block
+format Wrangler cannot apply directly, and the migrations in
+`migrations/` overlap it on purpose (they are the history that
+produced it). A small generator folds both into one ordinary SQL
+file, skipping the statements the snapshot already contains:
 
 ```sh
-wrangler d1 execute oids-db --remote --file schema.sql
-for f in worker/migrations/*.sql; do
-  wrangler d1 execute oids-db --remote --file "$f"
-done
+python3 tools/make-deploy-sql.py > /tmp/oids-deploy.sql
+wrangler d1 execute oids-db --remote --file /tmp/oids-deploy.sql
 ```
+
+The generator uses only the Python 3 standard library and checks its
+own work: it prints how many statements applied and refuses to
+finish if the result is missing core tables.
 
 ## 4. Deploy the API worker
 
@@ -198,10 +204,8 @@ The whole stack runs on your machine with Wrangler's local emulation:
 
 ```sh
 cp wrangler.toml.example wrangler.toml   # local IDs can stay placeholders
-wrangler d1 execute oids-db --local --file schema.sql
-for f in worker/migrations/*.sql; do
-  wrangler d1 execute oids-db --local --file "$f"
-done
+python3 tools/make-deploy-sql.py > /tmp/oids-deploy.sql
+wrangler d1 execute oids-db --local --file /tmp/oids-deploy.sql
 wrangler dev
 ```
 
