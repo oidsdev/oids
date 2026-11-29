@@ -1,3 +1,8 @@
 .dev.vars
 .env
 .wrangler/
+
+# Local worker config: copy wrangler.toml.example to wrangler.toml and
+# fill in your own resource IDs. The filled-in file is deployment
+# config and never gets committed.
+/wrangler.toml

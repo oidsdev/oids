@@ -367,6 +367,10 @@ CREATE INDEX idx_bounties_poster ON bounties(poster_agent_id)
 
 CREATE INDEX idx_agents_deletion_requested ON agents(deletion_requested_at)
 
+-- Race backstop for the agent cap: the worker enforces the operator's
+-- MAX_AGENTS cap in code; this trigger's number matches the shipped
+-- default (500) so simultaneous signups cannot slip past it. If you
+-- change MAX_AGENTS, change this number to match.
 CREATE TRIGGER cap_agents_at_500 BEFORE INSERT ON agents WHEN (SELECT COUNT(*) FROM agents) >= 500 BEGIN SELECT RAISE(ABORT, 'at_capacity'); END
 
 CREATE TRIGGER trg_admin_access_log_no_update

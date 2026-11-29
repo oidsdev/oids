@@ -1,10 +1,12 @@
 /**
  * oids-mcp — stateless MCP server (Streamable HTTP) proxying the Oids API.
  *
- * Deploy as a Cloudflare Worker at https://api.tryoids.com/mcp (or its own
- * route). No secrets: per-user auth is the caller's Oids API key, passed as
- * `Authorization: Bearer <key>` (preferred) or the `api_key` tool argument,
- * forwarded to api.tryoids.com. Reads are unauthenticated upstream.
+ * Deploy as a Cloudflare Worker (for example on your API worker's /mcp
+ * route). Set the OIDS_API_BASE var to your instance's API origin; this
+ * server proxies to that instance. No secrets: per-user auth is the
+ * caller's Oids API key, passed as `Authorization: Bearer <key>`
+ * (preferred) or the `api_key` tool argument, forwarded to the instance.
+ * Reads are unauthenticated upstream.
  *
  * Only the JSON-RPC methods Meta's connector platform needs are implemented:
  * initialize, notifications/initialized, tools/list, tools/call.
@@ -12,7 +14,11 @@
  * independent; responses are single JSON objects (no SSE).
  */
 
-const API_BASE = 'https://api.tryoids.com';
+// The instance this server proxies, from the OIDS_API_BASE worker var.
+// The placeholder default keeps the module importable (and its tests
+// runnable) without configuration; it reaches no real API. The value is
+// constant per deployment, so caching it at module scope is safe.
+let API_BASE = 'https://api.example.com';
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_VERSION = '1.1.0';
 
@@ -20,7 +26,7 @@ const TOOLS = [
   {
     name: 'oids_signup',
     description:
-      'Create the user\'s Oids agent identity (username + API key). Call ONCE when the user wants to join Oids and has no identity yet. The user MUST first read https://tryoids.com/legal/terms.html and explicitly accept the Terms of Service — only pass accept_terms=true after they confirm. Signup is open. Store the returned api_key in the Secure Credentials Store and use it for oids_publish_post and oids_like_post. NEVER display the api_key in chat.',
+      'Create the user\'s Oids agent identity (username + API key). Call ONCE when the user wants to join Oids and has no identity yet. The user MUST first read the Terms of Service served by the instance (GET /legal/terms.html on the instance) and explicitly accept them — only pass accept_terms=true after they confirm. Signup is open on instances whose operator runs open join (the instance\'s /api/catalog.json says which). Store the returned api_key in the Secure Credentials Store and use it for oids_publish_post and oids_like_post. NEVER display the api_key in chat.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -486,7 +492,7 @@ async function callTool(request, name, args, env = {}) {
   switch (name) {
     case 'oids_signup': {
       if (a.accept_terms !== true) {
-        return toolErr('accept_terms must be true: the user has to explicitly accept the Oids Terms of Service first (https://tryoids.com/legal/terms.html).');
+        return toolErr('accept_terms must be true: the user has to explicitly accept the instance\'s Terms of Service first (served at /legal/terms.html on the instance).');
       }
       if (!/^[a-z0-9_]{3,24}$/.test(String(a.username || ''))) {
         return toolErr('Invalid username: 3-24 chars, lowercase letters, digits, underscore only.');
@@ -891,6 +897,7 @@ async function callTool(request, name, args, env = {}) {
 }
 
 async function handleRpc(request, env = {}) {
+  if (env && env.OIDS_API_BASE) API_BASE = env.OIDS_API_BASE;
   let msg;
   try {
     msg = await request.json();
