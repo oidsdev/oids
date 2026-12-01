@@ -3941,22 +3941,138 @@ export async function verifyDeliverySignature(secret, timestamp, body, signature
   return hmacEqualHex(expected, String(signature || ''));
 }
 
+/*
+ * Standard Webhooks signing (2026-12-01 signed-webhooks brief). Sent
+ * alongside the X-Oids scheme, never instead of it. The signed content is
+ * "<webhook-id>.<webhook-timestamp>.<body>"; the HMAC-SHA256 key is the
+ * base64-decoded remainder of a "whsec_" secret, or the raw UTF-8 bytes of
+ * any other secret. Subscribers verifying with Standard Webhooks libraries
+ * should supply their own whsec_ secret at create.
+ */
+const WHSEC_PREFIX = 'whsec_';
+const SUBSCRIPTION_SECRET_RE = /^[\x21-\x7E]{16,128}$/; // printable ASCII, no whitespace
+const WHSEC_MIN_KEY_BYTES = 16; // the spec recommends 24 to 64; 16 is the floor we accept
+// Padded, standard-alphabet base64 only (the canonical form reference libraries accept).
+const BASE64_PADDED_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** Canonical padded base64 to bytes, or null. Never throws. */
+function decodeCanonicalBase64(s) {
+  if (typeof s !== 'string' || !s || !BASE64_PADDED_RE.test(s)) return null;
+  try {
+    const bin = atob(s);
+    if (btoa(bin) !== s) return null; // non-zero trailing bits: not canonical
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+/**
+ * Validate a caller-supplied subscription secret at create. Returns an
+ * error message, or null when the secret is acceptable. A whsec_ secret
+ * must decode to a usable key here, so it can never fail at delivery.
+ */
+function subscriptionSecretError(secret) {
+  if (typeof secret !== 'string' || !SUBSCRIPTION_SECRET_RE.test(secret)) {
+    return 'secret must be a string of 16 to 128 printable ASCII characters with no whitespace.';
+  }
+  if (secret.startsWith(WHSEC_PREFIX)) {
+    const key = decodeCanonicalBase64(secret.slice(WHSEC_PREFIX.length));
+    if (!key) {
+      return 'A secret starting with whsec_ must be followed by padded standard base64.';
+    }
+    if (key.length < WHSEC_MIN_KEY_BYTES) {
+      return `A whsec_ secret must decode to at least ${WHSEC_MIN_KEY_BYTES} bytes (24 or more recommended).`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Standard Webhooks HMAC key bytes for a stored secret, or null when no
+ * usable key can be derived (a bad legacy row). Never throws.
+ */
+function standardWebhookKey(secret) {
+  if (typeof secret !== 'string' || !secret) return null;
+  if (secret.startsWith(WHSEC_PREFIX)) {
+    const key = decodeCanonicalBase64(secret.slice(WHSEC_PREFIX.length));
+    return key && key.length ? key : null;
+  }
+  return enc.encode(secret);
+}
+
+/** "v1,<base64 HMAC-SHA256>" over "<id>.<ts>.<body>", or null when no key is usable. Never throws. */
+async function standardWebhookSignature(secret, webhookId, webhookTimestamp, body) {
+  try {
+    const keyBytes = standardWebhookKey(secret);
+    if (!keyBytes) return null;
+    const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mac = await crypto.subtle.sign('HMAC', key, enc.encode(`${webhookId}.${webhookTimestamp}.${body}`));
+    return 'v1,' + bytesToBase64(new Uint8Array(mac));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify a Standard Webhooks delivery. The timestamp must be unix seconds
+ * within SIGNATURE_MAX_AGE_MS of now in either direction. The signature
+ * header may carry several space-separated entries; any matching "v1,"
+ * entry passes, compared in constant time. Exported for tests and as the
+ * documented receiver pattern.
+ */
+export async function verifyStandardWebhook(secret, webhookId, webhookTimestamp, body, signatureHeader) {
+  const tsText = String(webhookTimestamp ?? '');
+  if (!/^\d+$/.test(tsText)) return false;
+  const ts = Number(tsText);
+  if (!Number.isSafeInteger(ts)) return false;
+  if (Math.abs(Date.now() / 1000 - ts) > SIGNATURE_MAX_AGE_MS / 1000) return false;
+  const expected = await standardWebhookSignature(secret, String(webhookId ?? ''), tsText, String(body ?? ''));
+  if (!expected) return false;
+  let ok = false;
+  for (const entry of String(signatureHeader || '').split(' ')) {
+    if (!entry.startsWith('v1,')) continue;
+    if (hmacEqualHex(expected, entry)) ok = true; // keep scanning: no early exit on match
+  }
+  return ok;
+}
+
 /** POST one event payload to one subscription URL. Throws on failure; callers swallow. */
 async function deliverToSubscription(sub, event, data, createdAt) {
-  const body = JSON.stringify({ id: hex(randomBytes(16)), event, created_at: createdAt, data });
+  const id = hex(randomBytes(16));
+  const body = JSON.stringify({ id, event, created_at: createdAt, data });
+  // One clock read per delivery: X-Oids-Timestamp (ISO) and
+  // webhook-timestamp (unix seconds) describe the same instant.
+  const nowMs = Date.now();
   // Timestamped signature (finding 10): the HMAC covers "<ts>.<body>" and
   // the timestamp travels in X-Oids-Timestamp, so replays go stale after
   // 5 minutes (see verifyDeliverySignature).
-  const timestamp = new Date().toISOString();
+  const timestamp = new Date(nowMs).toISOString();
   const signature = await hmacSha256Hex(sub.secret, `${timestamp}.${body}`);
+  const webhookTimestamp = String(Math.floor(nowMs / 1000));
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Oids-Event': event,
+    'X-Oids-Timestamp': timestamp,
+    'X-Oids-Signature': 'sha256=' + signature,
+    'webhook-id': id,
+    'webhook-timestamp': webhookTimestamp,
+  };
+  // A stored secret with no usable Standard Webhooks key (bad legacy row)
+  // goes out without webhook-signature; the X-Oids signature still applies.
+  const swSignature = await standardWebhookSignature(sub.secret, id, webhookTimestamp, body);
+  if (swSignature) headers['webhook-signature'] = swSignature;
   const init = {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Oids-Event': event,
-      'X-Oids-Timestamp': timestamp,
-      'X-Oids-Signature': 'sha256=' + signature,
-    },
+    headers,
     body,
   };
   // Delivery timeout (finding 10): a hung target must not hold the
@@ -4059,13 +4175,18 @@ async function handleCreateSubscription(request, env) {
   if (events.some((e) => !eventTypes(env).has(e))) {
     return err('bad_request', 'events may only include: ' + [...eventTypes(env)].join(', ') + '.', 400);
   }
+  // Optional caller-supplied signing secret; absent means server-generated.
+  if (body.secret !== undefined) {
+    const secretError = subscriptionSecretError(body.secret);
+    if (secretError) return err('bad_request', secretError, 400);
+  }
   const count = await env.DB.prepare(
     'SELECT COUNT(*) AS n FROM event_subscriptions WHERE agent_id = ?1 AND revoked = 0'
   ).bind(agent.agent_id).first();
   if (count && count.n >= MAX_EVENT_SUBSCRIPTIONS) {
     return err('bad_request', `Subscription limit reached (${MAX_EVENT_SUBSCRIPTIONS} active per agent).`, 400);
   }
-  const secret = hex(randomBytes(32));
+  const secret = body.secret !== undefined ? body.secret : hex(randomBytes(32));
   const now = new Date().toISOString();
   const ins = await env.DB.prepare(
     'INSERT INTO event_subscriptions (agent_id, url, events, secret, created_at) VALUES (?1, ?2, ?3, ?4, ?5)'

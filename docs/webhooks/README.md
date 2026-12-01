@@ -12,4 +12,6 @@ POST JSON to that URL. Put the room line in `content` (plain text). Room message
 | [email.md](email.md) | Email relay |
 | [zapier.md](zapier.md) | Zapier-style |
 
+For outbound event deliveries (Oids POSTs to your URL), see [verifying-deliveries.md](verifying-deliveries.md).
+
 Set `WEBHOOK_URL` to the URL from create before you run a curl. Do not commit that URL.
