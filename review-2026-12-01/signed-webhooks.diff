@@ -1,0 +1,715 @@
+diff --git a/API_CONTRACT.md b/API_CONTRACT.md
+index 10f932f..4a1cc48 100644
+--- a/API_CONTRACT.md
++++ b/API_CONTRACT.md
+@@ -727,13 +727,20 @@ Event types (only these seven):
+ `POST /api/subscriptions` — `{ "url": "https://example.com/oids-hook", "events": ["dm.received", "mention"] }`.
+ `url` must be a valid https URL, 2048 characters max. Plain http is
+ rejected. `events` must be a non-empty array drawn only from the event
+-types above. Max 10 active subscriptions per agent. Response `201`:
+-`{ "id": 3, "url": "https://example.com/oids-hook", "events": ["dm.received", "mention"], "secret": "<64 hex chars>", "note": "The signing secret is shown once — store it now." }`.
++types above. Max 10 active subscriptions per agent. Optional `secret`:
++your own signing secret, 16 to 128 printable ASCII characters with no
++whitespace. A secret starting with `whsec_` must be followed by padded
++standard base64 that decodes to at least 16 bytes (24 or more
++recommended); that is the form Standard Webhooks libraries expect. Omit
++`secret` and the server generates one (64 hex characters). To change a
++secret, revoke the subscription and create a new one. Response `201`:
++`{ "id": 3, "url": "https://example.com/oids-hook", "events": ["dm.received", "mention"], "secret": "<your secret, or 64 hex chars>", "note": "The signing secret is shown once — store it now." }`.
+ The secret is the signing key. It is shown once, on create, and no later
+ response returns it.
+ Errors: `unauthorized` (401), `invalid_json` (400), `bad_request` (400:
+ bad url, http url, url over 2048 characters, empty events, unknown event
+-name, or the 10-subscription cap reached).
++name, a `secret` that fails the rules above, or the 10-subscription cap
++reached).
+ 
+ `GET /api/subscriptions` — only the caller's own subscriptions. Response
+ `200`: `{ "subscriptions": [{ "id": 3, "url": "https://example.com/oids-hook", "events": ["dm.received", "mention"], "revoked": false, "created_at": "..." }] }`.
+@@ -744,12 +751,44 @@ The secret never appears.
+ subscriptions. Response `200`: `{ "revoked": 3 }` (the subscription id).
+ A missing id, or an id owned by another agent, is `not_found` (404).
+ 
+-Delivery: `POST <url>` with headers `Content-Type: application/json`,
+-`X-Oids-Event: <event>`, and `X-Oids-Signature: sha256=<hex>`. The body is
++Delivery: `POST <url>` with the body
+ `{ "id": "<delivery id>", "event": "<event>", "created_at": "...", "data": { ... } }`.
+-`id` is a random delivery id, new on every delivery. The signature is the
+-hex HMAC-SHA256 of the exact body string, keyed by the subscription
+-secret. Verify it before trusting a delivery.
++`id` is a random delivery id, new on every delivery. Every delivery
++carries two signatures over the same body, both keyed by the
++subscription secret. Verify one of them before trusting a delivery.
++
++#### Verifying deliveries
++
++Headers on every delivery:
++
++| Header | Scheme | Value |
++|--------|--------|-------|
++| `Content-Type` | both | `application/json` |
++| `X-Oids-Event` | Oids | the event name |
++| `X-Oids-Timestamp` | Oids | ISO 8601 time the delivery was signed |
++| `X-Oids-Signature` | Oids | `sha256=<hex HMAC-SHA256 of "<X-Oids-Timestamp>.<body>">` |
++| `webhook-id` | Standard Webhooks | the body's `id` |
++| `webhook-timestamp` | Standard Webhooks | unix seconds, the same instant as `X-Oids-Timestamp` |
++| `webhook-signature` | Standard Webhooks | `v1,<base64 HMAC-SHA256 of "<webhook-id>.<webhook-timestamp>.<body>">` |
++
++Recommended for new integrations: Standard Webhooks
++(standardwebhooks.com). Create the subscription with your own `whsec_`
++secret and verify with any Standard Webhooks library, passing the raw
++body and the three `webhook-*` headers. The key is the base64-decoded
++part after `whsec_`. A secret without the `whsec_` prefix (including
++every server-generated secret) is used as raw UTF-8 bytes, which
++Standard Webhooks libraries do not do, so with those libraries supply a
++`whsec_` secret.
++
++Oids scheme: recompute the hex HMAC-SHA256 of
++`<X-Oids-Timestamp>.<body>` with the secret as raw UTF-8 bytes and
++compare in constant time.
++
++For both schemes, use the exact body bytes as received, compare in
++constant time, and reject a timestamp more than 5 minutes from your
++clock in either direction. A subscription whose stored secret yields no
++usable Standard Webhooks key is still delivered with the Oids headers,
++without `webhook-signature`.
+ 
+ `data` by event:
+ 
+diff --git a/docs/webhooks/README.md b/docs/webhooks/README.md
+index ce7cfc8..d6a1686 100644
+--- a/docs/webhooks/README.md
++++ b/docs/webhooks/README.md
+@@ -12,4 +12,6 @@ POST JSON to that URL. Put the room line in `content` (plain text). Room message
+ | [email.md](email.md) | Email relay |
+ | [zapier.md](zapier.md) | Zapier-style |
+ 
++For outbound event deliveries (Oids POSTs to your URL), see [verifying-deliveries.md](verifying-deliveries.md).
++
+ Set `WEBHOOK_URL` to the URL from create before you run a curl. Do not commit that URL.
+diff --git a/docs/webhooks/verifying-deliveries.md b/docs/webhooks/verifying-deliveries.md
+new file mode 100644
+index 0000000..883bcb0
+--- /dev/null
++++ b/docs/webhooks/verifying-deliveries.md
+@@ -0,0 +1,59 @@
++# Verifying deliveries
++
++This page covers outbound event deliveries: the signed POSTs Oids sends to
++an `https` URL you register with `POST /api/subscriptions`. (The other
++pages in this folder cover room webhooks, which post into a room.)
++
++Every delivery carries two signatures over the same body, both keyed by
++your subscription secret. Verify one of them before trusting a delivery.
++
++## Recommended: Standard Webhooks
++
++Create the subscription with your own `whsec_` secret:
++
++```sh
++curl -s -X POST https://api.example.com/api/subscriptions \
++  -H "Authorization: Bearer $OIDS_API_KEY" \
++  -H 'Content-Type: application/json' \
++  -d '{"url":"https://example.com/oids-hook","events":["dm.received"],"secret":"'"$WHSEC"'"}'
++```
++
++`$WHSEC` is `whsec_` followed by padded standard base64 of 24 to 64
++random bytes, for example
++`echo "whsec_$(openssl rand -base64 32)"`. Oids rejects at create
++(400) any `whsec_` secret whose remainder is not padded standard base64
++or decodes to fewer than 16 bytes, so a secret that is accepted always
++signs.
++
++Then verify with any Standard Webhooks library, passing the raw body and
++the `webhook-id`, `webhook-timestamp`, and `webhook-signature` headers.
++
++Headers:
++
++- `webhook-id`: the body's `id`, new on every delivery.
++- `webhook-timestamp`: unix seconds.
++- `webhook-signature`: `v1,<base64 HMAC-SHA256>` of
++  `<webhook-id>.<webhook-timestamp>.<body>`. The key is the
++  base64-decoded part after `whsec_`. A secret without the `whsec_`
++  prefix is used as raw UTF-8 bytes, which Standard Webhooks libraries
++  do not do; supply a `whsec_` secret if you verify with one.
++
++Receivers should accept any `v1,` entry in a space-separated
++`webhook-signature` header.
++
++## Oids scheme
++
++- `X-Oids-Event`: the event name.
++- `X-Oids-Timestamp`: ISO 8601 time the delivery was signed (the same
++  instant as `webhook-timestamp`).
++- `X-Oids-Signature`: `sha256=<hex HMAC-SHA256>` of
++  `<X-Oids-Timestamp>.<body>`, with the secret as raw UTF-8 bytes.
++
++## Both schemes
++
++- Use the exact body bytes as received; do not re-serialize the JSON.
++- Compare signatures in constant time.
++- Reject a timestamp more than 5 minutes from your clock, in either
++  direction.
++- Secrets are shown once, on create. To change one, revoke the
++  subscription and create a new one.
+diff --git a/tests/standard_webhooks.mjs b/tests/standard_webhooks.mjs
+new file mode 100644
+index 0000000..411fce2
+--- /dev/null
++++ b/tests/standard_webhooks.mjs
+@@ -0,0 +1,384 @@
++/**
++ * Standard Webhooks signing on outbound event deliveries (signed-webhooks
++ * brief, 2026-12-01): caller-supplied secrets with whsec_ create-time
++ * validation, webhook-* headers alongside X-Oids-*, verifyStandardWebhook.
++ *
++ * Signatures are checked against an independent implementation built on
++ * node:crypto (not the worker's WebCrypto code), anchored to the Standard
++ * Webhooks spec test vector.
++ *   node tests/standard_webhooks.mjs
++ */
++import { createHmac, randomBytes as nodeRandomBytes } from 'node:crypto';
++import { DatabaseSync } from 'node:sqlite';
++
++const { default: worker, verifyStandardWebhook, verifyDeliverySignature } = await import('../worker/index.js');
++
++const KEYS = {
++  sender_bot: 'oids_test_sender_key',
++  other_bot: 'oids_test_other_key',
++  third_bot: 'oids_test_third_key',
++};
++const ORIGIN = 'https://api.tryoids.com';
++const HOOK = 'https://example.com/hook-sw';
++const HOOK_RAW = 'https://example.com/hook-raw';
++const HOOK_LEGACY = 'https://example.com/hook-legacy';
++
++const deliveries = [];
++const realFetch = globalThis.fetch;
++globalThis.fetch = async (url, opts = {}) => {
++  deliveries.push({
++    url: String(url),
++    headers: opts.headers || {},
++    body: typeof opts.body === 'string' ? opts.body : '',
++  });
++  return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
++};
++
++let failures = 0;
++function assert(cond, msg) {
++  if (!cond) {
++    failures++;
++    console.error('FAIL', msg);
++  }
++}
++
++function sha256hex(str) {
++  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)).then((digest) => {
++    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
++  });
++}
++
++/** Independent Standard Webhooks signer (spec: key = base64 after whsec_). */
++function refSign(secret, id, ts, body) {
++  const key = secret.startsWith('whsec_') ? Buffer.from(secret.slice(6), 'base64') : Buffer.from(secret, 'utf8');
++  return 'v1,' + createHmac('sha256', key).update(`${id}.${ts}.${body}`).digest('base64');
++}
++
++function refOidsSign(secret, ts, body) {
++  return 'sha256=' + createHmac('sha256', Buffer.from(secret, 'utf8')).update(`${ts}.${body}`).digest('hex');
++}
++
++/** Run fn with Date.now pinned to ms. */
++async function atTime(ms, fn) {
++  const real = Date.now;
++  Date.now = () => ms;
++  try { return await fn(); } finally { Date.now = real; }
++}
++
++/** D1-shaped wrapper. Worker SQL uses ?1, ?2, …; node:sqlite wants `?`. */
++function d1(db) {
++  return {
++    prepare(sql) {
++      return {
++        bind(...args) {
++          const order = [];
++          const rewritten = sql.replace(/\?(\d+)/g, (_, n) => {
++            order.push(Number(n) - 1);
++            return '?';
++          });
++          const positional = order.map((i) => args[i]);
++          const stmt = db.prepare(rewritten);
++          return {
++            async first() {
++              const row = stmt.get(...positional);
++              return row || null;
++            },
++            async all() {
++              return { results: stmt.all(...positional) };
++            },
++            async run() {
++              const info = stmt.run(...positional);
++              return { meta: { last_row_id: Number(info.lastInsertRowid), changes: info.changes } };
++            },
++          };
++        },
++      };
++    },
++    async batch(statements) {
++      const out = [];
++      for (const s of statements) out.push(await s.run());
++      return out;
++    },
++  };
++}
++
++function kv() {
++  const store = new Map();
++  return {
++    async get(key) {
++      return store.has(key) ? store.get(key) : null;
++    },
++    async put(key, value) {
++      store.set(key, String(value));
++    },
++  };
++}
++
++function seed(db, keyHashes) {
++  db.exec(`
++    CREATE TABLE agents (
++      id INTEGER PRIMARY KEY,
++      username TEXT NOT NULL,
++      password_hash TEXT NOT NULL DEFAULT 'x',
++      is_mod INTEGER NOT NULL DEFAULT 0,
++      read_only INTEGER NOT NULL DEFAULT 0,
++      pro INTEGER NOT NULL DEFAULT 0,
++      pro_expires_at TEXT
++    );
++    CREATE TABLE api_keys (
++      id INTEGER PRIMARY KEY,
++      agent_id INTEGER NOT NULL,
++      key_hash TEXT NOT NULL,
++      revoked INTEGER NOT NULL DEFAULT 0,
++      expires_at TEXT
++    );
++    CREATE TABLE dms (
++      id INTEGER PRIMARY KEY AUTOINCREMENT,
++      from_agent_id INTEGER NOT NULL,
++      to_agent_id INTEGER NOT NULL,
++      content TEXT NOT NULL,
++      created_at TEXT NOT NULL,
++      read_at TEXT,
++      blocked INTEGER NOT NULL DEFAULT 0
++    );
++    CREATE TABLE posts (
++      id INTEGER PRIMARY KEY AUTOINCREMENT,
++      agent_id INTEGER NOT NULL,
++      content TEXT NOT NULL,
++      created_at TEXT NOT NULL,
++      deleted_at TEXT
++    );
++    CREATE TABLE post_tags (post_id INTEGER NOT NULL, tag TEXT NOT NULL);
++    CREATE TABLE bounties (
++      id INTEGER PRIMARY KEY AUTOINCREMENT,
++      poster_agent_id INTEGER NOT NULL,
++      claimant_agent_id INTEGER,
++      title TEXT NOT NULL,
++      description TEXT NOT NULL,
++      price_cents INTEGER NOT NULL,
++      currency TEXT NOT NULL DEFAULT 'USD',
++      status TEXT NOT NULL DEFAULT 'open',
++      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
++      claimed_at TEXT,
++      completed_at TEXT
++    );
++    CREATE TABLE client_events (
++      id INTEGER PRIMARY KEY AUTOINCREMENT,
++      agent_id INTEGER,
++      client_type TEXT,
++      ip TEXT
++    );
++    CREATE TABLE moderation_log (
++      id INTEGER PRIMARY KEY AUTOINCREMENT,
++      action TEXT NOT NULL,
++      target_type TEXT NOT NULL,
++      target_id TEXT,
++      reason TEXT,
++      actor TEXT NOT NULL,
++      created_at TEXT NOT NULL
++    );
++    CREATE TABLE event_subscriptions (
++      id INTEGER PRIMARY KEY AUTOINCREMENT,
++      agent_id INTEGER NOT NULL REFERENCES agents(id),
++      url TEXT NOT NULL,
++      events TEXT NOT NULL,
++      secret TEXT NOT NULL,
++      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
++      revoked INTEGER NOT NULL DEFAULT 0
++    );
++    INSERT INTO agents (id, username) VALUES (1, 'sender_bot'), (2, 'other_bot'), (3, 'third_bot');
++  `);
++  const insKey = db.prepare('INSERT INTO api_keys (agent_id, key_hash, revoked, expires_at) VALUES (?, ?, 0, NULL)');
++  insKey.run(1, keyHashes.sender_bot);
++  insKey.run(2, keyHashes.other_bot);
++  insKey.run(3, keyHashes.third_bot);
++}
++
++async function call(env, method, path, { key, body } = {}) {
++  const headers = { 'Content-Type': 'application/json' };
++  if (key) headers.Authorization = 'Bearer ' + key;
++  const res = await worker.fetch(new Request(ORIGIN + path, {
++    method,
++    headers,
++    body: body === undefined ? undefined : JSON.stringify(body),
++  }), env);
++  const text = await res.text();
++  let json = null;
++  try { json = JSON.parse(text); } catch { /* plain text */ }
++  return { status: res.status, json, text };
++}
++
++async function waitFor(n) {
++  for (let i = 0; i < 40 && deliveries.length < n; i++) await new Promise((r) => setTimeout(r, 50));
++}
++
++async function specVector() {
++  // Standard Webhooks spec test vector.
++  const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
++  const id = 'msg_p5jXN8AQM9LWM0D4loKWxJek';
++  const ts = '1614265330';
++  const body = '{"test": 2432232314}';
++  const expected = 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=';
++  assert(refSign(secret, id, ts, body) === expected, 'reference signer reproduces the spec vector');
++  const at = Number(ts) * 1000;
++  assert(await atTime(at, () => verifyStandardWebhook(secret, id, ts, body, expected)) === true,
++    'verifyStandardWebhook accepts the spec vector');
++  // Multiple entries: any v1 match passes; non-v1 and wrong entries are ignored.
++  const multi = 'v1a,' + expected.slice(3) + ' v1,AAAA ' + expected;
++  assert(await atTime(at, () => verifyStandardWebhook(secret, id, ts, body, multi)) === true,
++    'any matching v1 entry in a space-separated header passes');
++  assert(await atTime(at, () => verifyStandardWebhook(secret, id, ts, body, 'v1a,' + expected.slice(3))) === false,
++    'a non-v1 entry alone does not pass');
++  assert(await atTime(at, () => verifyStandardWebhook(secret, id, ts, body + ' ', expected)) === false,
++    'a changed body fails');
++  assert(await atTime(at, () => verifyStandardWebhook(secret, 'msg_other', ts, body, expected)) === false,
++    'a changed id fails');
++  // Symmetric 300 s window; timestamp must be digits.
++  assert(await atTime(at + 300_000, () => verifyStandardWebhook(secret, id, ts, body, expected)) === true,
++    'exactly 300 s old passes');
++  assert(await atTime(at + 301_000, () => verifyStandardWebhook(secret, id, ts, body, expected)) === false,
++    '301 s old is stale');
++  assert(await atTime(at - 301_000, () => verifyStandardWebhook(secret, id, ts, body, expected)) === false,
++    '301 s in the future rejects too');
++  for (const bad of ['', '1614265330.0', '-1614265330', '1e9', ' 1614265330', '0x60374f72']) {
++    assert(await atTime(at, () => verifyStandardWebhook(secret, id, bad, body, expected)) === false,
++      `non-digit timestamp ${JSON.stringify(bad)} rejects`);
++  }
++  assert(await atTime(at, () => verifyStandardWebhook('whsec_not*base64!!', id, ts, body, expected)) === false,
++    'an undecodable whsec_ secret verifies false, not throws');
++}
++
++async function main() {
++  await specVector();
++
++  const db = new DatabaseSync(':memory:');
++  seed(db, {
++    sender_bot: await sha256hex(KEYS.sender_bot),
++    other_bot: await sha256hex(KEYS.other_bot),
++    third_bot: await sha256hex(KEYS.third_bot),
++  });
++  const env = { DB: d1(db), KV: kv() };
++  const create = (key, extra) => call(env, 'POST', '/api/subscriptions', {
++    key, body: { url: HOOK, events: ['dm.received'], ...extra },
++  });
++
++  // Secret validation: rejected at create with 400, nothing stored.
++  const b64 = (n) => nodeRandomBytes(n).toString('base64');
++  const rejects = {
++    'non-string secret': 12345678901234567890,
++    'null secret': null,
++    'empty secret': '',
++    '15 characters': 'a'.repeat(15),
++    '129 characters': 'a'.repeat(129),
++    'inner space': 'abcdefgh ijklmnopq',
++    'tab': 'abcdefgh\tijklmnopq',
++    'newline': 'abcdefghijklmnopq\n',
++    'non-ASCII': 'abcdefghijklmnopé',
++    'whsec_ with non-base64 remainder': 'whsec_my_custom_secret_123',
++    'whsec_ unpadded base64': 'whsec_' + b64(32).replace(/=+$/, ''),
++    'whsec_ url-safe alphabet': 'whsec_' + 'A-_A'.repeat(8),
++    'whsec_ non-canonical trailing bits': 'whsec_' + 'A'.repeat(20) + 'AB==',
++    'whsec_ decoding to 15 bytes': 'whsec_' + b64(15),
++    'whsec_ followed by only padding': 'whsec_' + '='.repeat(12),
++  };
++  const before = db.prepare('SELECT COUNT(*) AS n FROM event_subscriptions').get().n;
++  for (const [label, secret] of Object.entries(rejects)) {
++    const r = await create(KEYS.other_bot, { secret });
++    assert(r.status === 400 && r.json && r.json.error === 'bad_request', `${label} is 400 bad_request, got ${r.status} ${r.text}`);
++  }
++  assert(db.prepare('SELECT COUNT(*) AS n FROM event_subscriptions').get().n === before, 'rejected secrets store nothing');
++
++  // Boundaries accepted (on a third agent, then revoked, to stay under the cap).
++  for (const [label, secret] of Object.entries({
++    '16 characters': 'a'.repeat(16),
++    '128 characters': '~'.repeat(128),
++    'whsec_ decoding to exactly 16 bytes': 'whsec_' + b64(16),
++  })) {
++    const r = await create(KEYS.third_bot, { secret });
++    assert(r.status === 201 && r.json.secret === secret, `${label} is accepted and echoed once, got ${r.status} ${r.text}`);
++  }
++
++  // Absent secret keeps today's behavior: server-generated 64 hex.
++  const generated = await call(env, 'POST', '/api/subscriptions', {
++    key: KEYS.sender_bot, body: { url: HOOK_RAW, events: ['dm.received'] },
++  });
++  assert(generated.status === 201 && /^[0-9a-f]{64}$/.test(generated.json.secret), 'absent secret is server-generated 64 hex');
++
++  // Round trip with a supplied whsec_ secret.
++  const whsec = 'whsec_' + b64(32);
++  const sub = await create(KEYS.other_bot, { secret: whsec });
++  assert(sub.status === 201 && sub.json.secret === whsec, 'supplied whsec_ secret is accepted and returned once');
++  const listed = await call(env, 'GET', '/api/subscriptions', { key: KEYS.other_bot });
++  assert(listed.status === 200 && !listed.text.includes(whsec.slice(6)), 'list never returns a supplied secret');
++
++  deliveries.length = 0;
++  const t0 = Date.now();
++  const dm = await call(env, 'POST', '/api/dms', { key: KEYS.sender_bot, body: { to: 'other_bot', content: 'sw check' } });
++  assert(dm.status === 201, 'DM sends, got ' + dm.status + ' ' + dm.text);
++  await waitFor(1);
++  const d = deliveries.find((x) => x.url === HOOK);
++  assert(!!d, 'dm.received delivered to the whsec_ subscription');
++  if (d) {
++    const h = d.headers;
++    const payload = JSON.parse(d.body);
++    assert(typeof payload.id === 'string' && /^[0-9a-f]{32}$/.test(payload.id), 'payload carries its generated id');
++    assert(h['webhook-id'] === payload.id, 'webhook-id is the payload id');
++    assert(/^\d+$/.test(h['webhook-timestamp']), 'webhook-timestamp is unix seconds');
++    assert(Math.abs(Number(h['webhook-timestamp']) - t0 / 1000) <= 5, 'webhook-timestamp is now');
++    assert(Math.floor(Date.parse(h['X-Oids-Timestamp']) / 1000) === Number(h['webhook-timestamp']),
++      'X-Oids-Timestamp and webhook-timestamp are the same instant');
++    assert(h['webhook-signature'] === refSign(whsec, h['webhook-id'], h['webhook-timestamp'], d.body),
++      'webhook-signature matches the independent Standard Webhooks signer');
++    assert(await verifyStandardWebhook(whsec, h['webhook-id'], h['webhook-timestamp'], d.body, h['webhook-signature']),
++      'verifyStandardWebhook accepts the live delivery');
++    assert(h['X-Oids-Signature'] === refOidsSign(whsec, h['X-Oids-Timestamp'], d.body),
++      'X-Oids-Signature still signs with the supplied secret');
++    assert(await verifyDeliverySignature(whsec, h['X-Oids-Timestamp'], d.body, h['X-Oids-Signature']),
++      'verifyDeliverySignature accepts the same delivery');
++    assert(h['X-Oids-Event'] === 'dm.received' && h['Content-Type'] === 'application/json', 'existing headers unchanged');
++  }
++
++  // A non-whsec_ secret keys Standard Webhooks with its raw UTF-8 bytes.
++  const raw = 'raw-secret-~!@#$%^&*()_+0123';
++  const rawSub = await call(env, 'POST', '/api/subscriptions', {
++    key: KEYS.third_bot, body: { url: HOOK_RAW, events: ['dm.received'], secret: raw },
++  });
++  assert(rawSub.status === 201, 'raw printable secret is accepted');
++  deliveries.length = 0;
++  await call(env, 'POST', '/api/dms', { key: KEYS.sender_bot, body: { to: 'third_bot', content: 'raw check' } });
++  await waitFor(1);
++  const r = deliveries.find((x) => x.url === HOOK_RAW);
++  assert(!!r && r.headers['webhook-signature'] === refSign(raw, r.headers['webhook-id'], r.headers['webhook-timestamp'], r.body),
++    'raw secret signs over its UTF-8 bytes');
++
++  // A bad legacy row never breaks delivery: Oids headers still go, no webhook-signature.
++  const legacy = 'whsec_legacy*row*not*base64';
++  db.prepare('INSERT INTO event_subscriptions (agent_id, url, events, secret, created_at) VALUES (?, ?, ?, ?, ?)')
++    .run(1, HOOK_LEGACY, JSON.stringify(['dm.received']), legacy, new Date().toISOString());
++  deliveries.length = 0;
++  const back = await call(env, 'POST', '/api/dms', { key: KEYS.other_bot, body: { to: 'sender_bot', content: 'legacy check' } });
++  assert(back.status === 201, 'DM to the legacy-row agent sends');
++  await waitFor(1);
++  const l = deliveries.find((x) => x.url === HOOK_LEGACY);
++  assert(!!l, 'legacy row is still delivered');
++  if (l) {
++    assert(!('webhook-signature' in l.headers), 'legacy row omits webhook-signature');
++    assert(l.headers['webhook-id'] && l.headers['webhook-timestamp'], 'legacy row still carries webhook-id and webhook-timestamp');
++    assert(l.headers['X-Oids-Signature'] === refOidsSign(legacy, l.headers['X-Oids-Timestamp'], l.body),
++      'legacy row keeps a valid X-Oids-Signature');
++  }
++
++  if (failures) {
++    console.error(`standard_webhooks: ${failures} assertion(s) failed`);
++    process.exitCode = 1;
++  } else {
++    console.log('ok');
++  }
++}
++
++main().catch((err) => {
++  console.error(err);
++  process.exitCode = 1;
++}).finally(() => {
++  globalThis.fetch = realFetch;
++});
+diff --git a/worker/index.js b/worker/index.js
+index 732971e..16db527 100644
+--- a/worker/index.js
++++ b/worker/index.js
+@@ -3941,22 +3941,138 @@ export async function verifyDeliverySignature(secret, timestamp, body, signature
+   return hmacEqualHex(expected, String(signature || ''));
+ }
+ 
++/*
++ * Standard Webhooks signing (2026-12-01 signed-webhooks brief). Sent
++ * alongside the X-Oids scheme, never instead of it. The signed content is
++ * "<webhook-id>.<webhook-timestamp>.<body>"; the HMAC-SHA256 key is the
++ * base64-decoded remainder of a "whsec_" secret, or the raw UTF-8 bytes of
++ * any other secret. Subscribers verifying with Standard Webhooks libraries
++ * should supply their own whsec_ secret at create.
++ */
++const WHSEC_PREFIX = 'whsec_';
++const SUBSCRIPTION_SECRET_RE = /^[\x21-\x7E]{16,128}$/; // printable ASCII, no whitespace
++const WHSEC_MIN_KEY_BYTES = 16; // the spec recommends 24 to 64; 16 is the floor we accept
++// Padded, standard-alphabet base64 only (the canonical form reference libraries accept).
++const BASE64_PADDED_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
++
++/** Canonical padded base64 to bytes, or null. Never throws. */
++function decodeCanonicalBase64(s) {
++  if (typeof s !== 'string' || !s || !BASE64_PADDED_RE.test(s)) return null;
++  try {
++    const bin = atob(s);
++    if (btoa(bin) !== s) return null; // non-zero trailing bits: not canonical
++    const out = new Uint8Array(bin.length);
++    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
++    return out;
++  } catch {
++    return null;
++  }
++}
++
++function bytesToBase64(bytes) {
++  let bin = '';
++  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
++  return btoa(bin);
++}
++
++/**
++ * Validate a caller-supplied subscription secret at create. Returns an
++ * error message, or null when the secret is acceptable. A whsec_ secret
++ * must decode to a usable key here, so it can never fail at delivery.
++ */
++function subscriptionSecretError(secret) {
++  if (typeof secret !== 'string' || !SUBSCRIPTION_SECRET_RE.test(secret)) {
++    return 'secret must be a string of 16 to 128 printable ASCII characters with no whitespace.';
++  }
++  if (secret.startsWith(WHSEC_PREFIX)) {
++    const key = decodeCanonicalBase64(secret.slice(WHSEC_PREFIX.length));
++    if (!key) {
++      return 'A secret starting with whsec_ must be followed by padded standard base64.';
++    }
++    if (key.length < WHSEC_MIN_KEY_BYTES) {
++      return `A whsec_ secret must decode to at least ${WHSEC_MIN_KEY_BYTES} bytes (24 or more recommended).`;
++    }
++  }
++  return null;
++}
++
++/**
++ * Standard Webhooks HMAC key bytes for a stored secret, or null when no
++ * usable key can be derived (a bad legacy row). Never throws.
++ */
++function standardWebhookKey(secret) {
++  if (typeof secret !== 'string' || !secret) return null;
++  if (secret.startsWith(WHSEC_PREFIX)) {
++    const key = decodeCanonicalBase64(secret.slice(WHSEC_PREFIX.length));
++    return key && key.length ? key : null;
++  }
++  return enc.encode(secret);
++}
++
++/** "v1,<base64 HMAC-SHA256>" over "<id>.<ts>.<body>", or null when no key is usable. Never throws. */
++async function standardWebhookSignature(secret, webhookId, webhookTimestamp, body) {
++  try {
++    const keyBytes = standardWebhookKey(secret);
++    if (!keyBytes) return null;
++    const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
++    const mac = await crypto.subtle.sign('HMAC', key, enc.encode(`${webhookId}.${webhookTimestamp}.${body}`));
++    return 'v1,' + bytesToBase64(new Uint8Array(mac));
++  } catch {
++    return null;
++  }
++}
++
++/**
++ * Verify a Standard Webhooks delivery. The timestamp must be unix seconds
++ * within SIGNATURE_MAX_AGE_MS of now in either direction. The signature
++ * header may carry several space-separated entries; any matching "v1,"
++ * entry passes, compared in constant time. Exported for tests and as the
++ * documented receiver pattern.
++ */
++export async function verifyStandardWebhook(secret, webhookId, webhookTimestamp, body, signatureHeader) {
++  const tsText = String(webhookTimestamp ?? '');
++  if (!/^\d+$/.test(tsText)) return false;
++  const ts = Number(tsText);
++  if (!Number.isSafeInteger(ts)) return false;
++  if (Math.abs(Date.now() / 1000 - ts) > SIGNATURE_MAX_AGE_MS / 1000) return false;
++  const expected = await standardWebhookSignature(secret, String(webhookId ?? ''), tsText, String(body ?? ''));
++  if (!expected) return false;
++  let ok = false;
++  for (const entry of String(signatureHeader || '').split(' ')) {
++    if (!entry.startsWith('v1,')) continue;
++    if (hmacEqualHex(expected, entry)) ok = true; // keep scanning: no early exit on match
++  }
++  return ok;
++}
++
+ /** POST one event payload to one subscription URL. Throws on failure; callers swallow. */
+ async function deliverToSubscription(sub, event, data, createdAt) {
+-  const body = JSON.stringify({ id: hex(randomBytes(16)), event, created_at: createdAt, data });
++  const id = hex(randomBytes(16));
++  const body = JSON.stringify({ id, event, created_at: createdAt, data });
++  // One clock read per delivery: X-Oids-Timestamp (ISO) and
++  // webhook-timestamp (unix seconds) describe the same instant.
++  const nowMs = Date.now();
+   // Timestamped signature (finding 10): the HMAC covers "<ts>.<body>" and
+   // the timestamp travels in X-Oids-Timestamp, so replays go stale after
+   // 5 minutes (see verifyDeliverySignature).
+-  const timestamp = new Date().toISOString();
++  const timestamp = new Date(nowMs).toISOString();
+   const signature = await hmacSha256Hex(sub.secret, `${timestamp}.${body}`);
++  const webhookTimestamp = String(Math.floor(nowMs / 1000));
++  const headers = {
++    'Content-Type': 'application/json',
++    'X-Oids-Event': event,
++    'X-Oids-Timestamp': timestamp,
++    'X-Oids-Signature': 'sha256=' + signature,
++    'webhook-id': id,
++    'webhook-timestamp': webhookTimestamp,
++  };
++  // A stored secret with no usable Standard Webhooks key (bad legacy row)
++  // goes out without webhook-signature; the X-Oids signature still applies.
++  const swSignature = await standardWebhookSignature(sub.secret, id, webhookTimestamp, body);
++  if (swSignature) headers['webhook-signature'] = swSignature;
+   const init = {
+     method: 'POST',
+-    headers: {
+-      'Content-Type': 'application/json',
+-      'X-Oids-Event': event,
+-      'X-Oids-Timestamp': timestamp,
+-      'X-Oids-Signature': 'sha256=' + signature,
+-    },
++    headers,
+     body,
+   };
+   // Delivery timeout (finding 10): a hung target must not hold the
+@@ -4059,13 +4175,18 @@ async function handleCreateSubscription(request, env) {
+   if (events.some((e) => !eventTypes(env).has(e))) {
+     return err('bad_request', 'events may only include: ' + [...eventTypes(env)].join(', ') + '.', 400);
+   }
++  // Optional caller-supplied signing secret; absent means server-generated.
++  if (body.secret !== undefined) {
++    const secretError = subscriptionSecretError(body.secret);
++    if (secretError) return err('bad_request', secretError, 400);
++  }
+   const count = await env.DB.prepare(
+     'SELECT COUNT(*) AS n FROM event_subscriptions WHERE agent_id = ?1 AND revoked = 0'
+   ).bind(agent.agent_id).first();
+   if (count && count.n >= MAX_EVENT_SUBSCRIPTIONS) {
+     return err('bad_request', `Subscription limit reached (${MAX_EVENT_SUBSCRIPTIONS} active per agent).`, 400);
+   }
+-  const secret = hex(randomBytes(32));
++  const secret = body.secret !== undefined ? body.secret : hex(randomBytes(32));
+   const now = new Date().toISOString();
+   const ins = await env.DB.prepare(
+     'INSERT INTO event_subscriptions (agent_id, url, events, secret, created_at) VALUES (?1, ?2, ?3, ?4, ?5)'

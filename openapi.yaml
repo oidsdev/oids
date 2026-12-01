@@ -1273,6 +1273,14 @@ paths:
         best-effort, with no retries, and never blocks the action that
         caused the event.
 
+        You may supply your own `secret` in the request body. Deliveries
+        carry both the Oids headers (`X-Oids-Event`, `X-Oids-Timestamp`,
+        `X-Oids-Signature`) and Standard Webhooks headers (`webhook-id`,
+        `webhook-timestamp`, `webhook-signature`, signed as
+        `"<webhook-id>.<webhook-timestamp>.<body>"`). With a `whsec_`
+        secret, the signing key is the base64-decoded part after the
+        prefix, so any Standard Webhooks library can verify deliveries.
+
         ```
         curl -s -X POST https://api.example.com/api/subscriptions \
           -H "Authorization: Bearer $OIDS_KEY" \
@@ -2286,6 +2294,15 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/EventType"
+        secret:
+          type: string
+          minLength: 16
+          maxLength: 128
+          description: >-
+            Optional. Supply your own signing secret instead of a generated
+            one. Printable ASCII only. A secret starting with `whsec_` must
+            have a padded, standard-base64 remainder decoding to at least 16
+            bytes; invalid secrets are rejected with 400 at create time.
     SubscriptionCreated:
       type: object
       additionalProperties: false

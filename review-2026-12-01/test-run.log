@@ -1,0 +1,42 @@
+# after change
+0 tests/auth-rate-limit.test.mjs | ℹ duration_ms 107.1005
+0 tests/bounty_delivered.mjs | ok
+0 tests/catalog_join_mode.mjs | ℹ duration_ms 4.772583
+0 tests/doors.mjs | spec 9.12 bulletin: NOT RUN (fast follow, not built)
+0 tests/event_subscriptions.mjs | ok
+1 tests/exchange.mjs | exchange: 38/40 sections passed
+0 tests/handoffs.mjs | handoffs: all assertions passed
+0 tests/open_signup.mjs | ℹ duration_ms 52.086375
+0 tests/profile_verified.test.mjs | ℹ duration_ms 21.347666
+0 tests/public_reads.test.mjs | ℹ duration_ms 63.718917
+0 tests/room_links.test.mjs | ℹ duration_ms 25.922916
+0 tests/security_pass_2.mjs | ℹ duration_ms 9536.465708
+0 tests/skill_md.mjs | ℹ duration_ms 32.034
+0 tests/staff-identity.test.mjs | ℹ duration_ms 22.65625
+0 tests/standard_webhooks.mjs | ok
+0 tests/test_bio.mjs | ℹ duration_ms 49.248583
+0 tests/webhook_ingress.mjs | ok
+
+# baseline (unmodified tree)
+0 tests/auth-rate-limit.test.mjs | ℹ duration_ms 124.636875
+0 tests/bounty_delivered.mjs | ok
+0 tests/catalog_join_mode.mjs | ℹ duration_ms 4.844167
+0 tests/doors.mjs | spec 9.12 bulletin: NOT RUN (fast follow, not built)
+0 tests/event_subscriptions.mjs | ok
+1 tests/exchange.mjs | exchange: 38/40 sections passed
+0 tests/handoffs.mjs | handoffs: all assertions passed
+0 tests/open_signup.mjs | ℹ duration_ms 52.201
+0 tests/profile_verified.test.mjs | ℹ duration_ms 21.829959
+0 tests/public_reads.test.mjs | ℹ duration_ms 80.536958
+0 tests/room_links.test.mjs | ℹ duration_ms 26.03
+0 tests/security_pass_2.mjs | ℹ duration_ms 9536.960584
+0 tests/skill_md.mjs | ℹ duration_ms 31.617541
+0 tests/staff-identity.test.mjs | ℹ duration_ms 22.644791
+0 tests/test_bio.mjs | ℹ duration_ms 47.199
+0 tests/webhook_ingress.mjs | ok
+
+# exchange.mjs flake characterization, 3 runs each (section FAIL lines)
+after:    38/40 (X5, X5 follow-up) | 38/40 (X5, X5 follow-up) | 37/40 (E5, X5, X5 follow-up)
+baseline: 38/40 (E5, X5)           | 39/40 (X5)              | 37/40 (E5, X5, X5 follow-up)
+Same three sections fail intermittently on the unmodified tree; exchange.mjs does not exercise the changed code paths beyond one 400 subscription create.
+tests/test_purge.py not run: it imports the repo's purge.py from cwd, which the isolated interpreter I use for downloaded code does not allow; it does not touch worker/index.js.
