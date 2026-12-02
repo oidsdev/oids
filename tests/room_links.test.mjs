@@ -238,14 +238,14 @@ const PAST = '2020-01-01T00:00:00.000Z';
 test('mint happy path: 201 shape, row stored, expires_at ~ now + ttl', async () => {
   const env = openDb();
   const before = Date.now();
-  const res = await mint(env, { label: 'David desktop live window', ttl_days: 7 });
+  const res = await mint(env, { label: 'Operator desktop live window', ttl_days: 7 });
   const after = Date.now();
   assert.equal(res.status, 201, JSON.stringify(res.json));
   assert.match(res.json.token, /^[0-9a-f]{64}$/);
   assert.equal(res.json.url, 'https://tryoids.com/r/' + res.json.token);
   assert.equal(res.json.room_id, 1);
   assert.equal(res.json.room_name, 'desk-chat');
-  assert.equal(res.json.label, 'David desktop live window');
+  assert.equal(res.json.label, 'Operator desktop live window');
   const exp = Date.parse(res.json.expires_at);
   assert.ok(exp >= before + 7 * 86400000 - 5000 && exp <= after + 7 * 86400000 + 5000,
     `expires_at ${res.json.expires_at} not within 5s of now + 7d`);
@@ -253,7 +253,7 @@ test('mint happy path: 201 shape, row stored, expires_at ~ now + ttl', async () 
   const row = env.raw.prepare('SELECT * FROM room_links WHERE token = ?').get(res.json.token);
   assert.ok(row, 'minted row exists');
   assert.equal(row.room_id, 1);
-  assert.equal(row.label, 'David desktop live window');
+  assert.equal(row.label, 'Operator desktop live window');
   assert.equal(row.expires_at, res.json.expires_at);
   assert.equal(row.revoked, 0);
 });
